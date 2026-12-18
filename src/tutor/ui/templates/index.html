@@ -10,6 +10,13 @@
   <body>
     <main>
       <h1>HyperLearn</h1>
+      <nav id="auth">
+        <span id="whoami"></span>
+        <a id="login" href="/auth/login" hidden>Log in with GitHub</a>
+        {% if dev_login %}<button id="dev-login" type="button" hidden>Dev login</button>{% endif %}
+        <button id="logout" type="button" hidden>Log out</button>
+      </nav>
+      <div id="app" hidden>
       <section>
         <label for="skill">Skill</label>
         <select id="skill">
@@ -26,6 +33,7 @@
         <button id="submit" type="button">Submit</button>
         <p id="hint-text"></p>
       </section>
+      </div>
       <p id="message" role="status"></p>
     </main>
   </body>

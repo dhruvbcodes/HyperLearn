@@ -1,13 +1,21 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 
 from tutor.api.app import create_app
+from tutor.api.auth import hash_token
 from tutor.config import Settings
 
 
 @pytest.fixture
 def client():
-    settings = Settings(_env_file=None, allowed_hosts=["testserver"], max_body_bytes=1_000)
+    settings = Settings(
+        _env_file=None,
+        allowed_hosts=["testserver"],
+        max_body_bytes=1_000,
+        secret_key="test-secret",  # noqa: S106
+    )
     with TestClient(create_app(settings)) as test_client:
         yield test_client
 
@@ -39,4 +47,11 @@ def test_large_body_rejected(client):
 
 
 def test_unknown_fields_rejected(client):
-    assert client.post("/sessions", json={"admin": True}).status_code == 422
+    token = "hl_test"  # noqa: S105
+    repo = client.app.state.repo
+    user_id = asyncio.run(repo.upsert_github_user(1, "tester"))
+    asyncio.run(repo.create_api_token(user_id, "t", hash_token(token)))
+    response = client.post(
+        "/sessions", json={"admin": True}, headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.status_code == 422

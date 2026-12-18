@@ -10,6 +10,12 @@ class SessionStatus(StrEnum):
 
 
 @dataclass(frozen=True)
+class User:
+    id: int
+    login: str
+
+
+@dataclass(frozen=True)
 class Session:
     id: UUID
     skill: str

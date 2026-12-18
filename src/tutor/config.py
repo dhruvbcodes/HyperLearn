@@ -1,13 +1,15 @@
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="TUTOR_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="TUTOR_", env_file=".env", extra="ignore", populate_by_name=True
+    )
 
     debug: bool = False
     allowed_hosts: list[str] = ["localhost", "127.0.0.1"]
@@ -15,3 +17,24 @@ class Settings(BaseSettings):
     max_body_bytes: int = Field(32_768, gt=0)
     grader_timeout_s: float = Field(3.0, gt=0, le=30)
     grader_concurrency: int = Field(2, ge=1, le=16)
+    answers_per_minute: int = Field(10, ge=1)
+
+    # Storage. No database URL means the in-memory repository.
+    database_url: str | None = Field(
+        None, validation_alias=AliasChoices("TUTOR_DATABASE_URL", "DATABASE_URL")
+    )
+    database_url_unpooled: str | None = Field(
+        None, validation_alias=AliasChoices("TUTOR_DATABASE_URL_UNPOOLED", "DATABASE_URL_UNPOOLED")
+    )
+
+    # Auth.
+    secret_key: SecretStr | None = None
+    github_client_id: str | None = None
+    github_client_secret: SecretStr | None = None
+    public_url: str | None = None
+    dev_login: bool = False
+
+    @property
+    def migration_url(self) -> str | None:
+        """Migrations want a direct connection, not the pooler."""
+        return self.database_url_unpooled or self.database_url

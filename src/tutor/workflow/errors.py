@@ -30,3 +30,23 @@ class SessionClosed(TutorError):
 class EventConflict(TutorError):
     status_code = 409
     message = "Event ID was already used for something else"
+
+
+class Unauthorized(TutorError):
+    status_code = 401
+    message = "Authentication required"
+
+
+class RateLimited(TutorError):
+    status_code = 429
+    message = "Too many answers, try again in a minute"
+
+
+class LoginUnavailable(TutorError):
+    status_code = 503
+    message = "Login is not configured"
+
+
+class LoginFailed(TutorError):
+    status_code = 400
+    message = "Login failed"

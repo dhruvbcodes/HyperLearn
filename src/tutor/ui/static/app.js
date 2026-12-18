@@ -47,6 +47,15 @@ async function sendEvent(type) {
   else $("message").textContent = `${result.correct ? "Correct." : "Not yet."} ${result.feedback}`;
 }
 
+function showAuth(login) {
+  const loggedIn = login !== null;
+  $("whoami").textContent = loggedIn ? login : "";
+  $("logout").hidden = !loggedIn;
+  $("login").hidden = loggedIn;
+  if ($("dev-login")) $("dev-login").hidden = loggedIn;
+  $("app").hidden = !loggedIn;
+}
+
 function onClick(id, action) {
   $(id).addEventListener("click", async () => {
     $(id).disabled = true;
@@ -69,11 +78,37 @@ onClick("start", async () => {
 onClick("hint", () => sendEvent("hint"));
 onClick("submit", () => sendEvent("answer"));
 
-const saved = localStorage.getItem(SESSION_KEY);
-if (saved) {
+function restoreSession() {
+  const saved = localStorage.getItem(SESSION_KEY);
+  if (!saved) return;
   api(`/sessions/${encodeURIComponent(saved)}`)
     .then(render)
     .catch((error) => {
       if (error.status === 404) localStorage.removeItem(SESSION_KEY);
     });
 }
+
+async function enter() {
+  try {
+    showAuth((await api("/auth/me")).login);
+    restoreSession();
+  } catch {
+    showAuth(null);
+  }
+}
+
+onClick("logout", async () => {
+  await api("/auth/logout", {});
+  localStorage.removeItem(SESSION_KEY);
+  session = null;
+  $("session").hidden = true;
+  showAuth(null);
+});
+if ($("dev-login")) {
+  onClick("dev-login", async () => {
+    await api("/auth/dev-login", {});
+    await enter();
+  });
+}
+
+enter();

@@ -48,3 +48,16 @@ class ReviewResponse(BaseModel):
     skill: str
     interval_days: int
     due_at: datetime
+
+
+class UserResponse(BaseModel):
+    login: str
+
+
+class TokenRequest(StrictModel):
+    name: str = Field(min_length=1, max_length=64)
+
+
+class TokenResponse(BaseModel):
+    name: str
+    token: str

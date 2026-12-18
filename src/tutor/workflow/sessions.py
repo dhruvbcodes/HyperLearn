@@ -1,20 +1,19 @@
 """Session rules. Code owns transitions, attempt counts and progress."""
 
-import asyncio
-from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from uuid import UUID, uuid4
 
 from tutor.grading.models import Verdict
 from tutor.progress.scheduler import next_review
 from tutor.questions.catalog import Catalog, Question
-from tutor.storage.memory import InMemoryRepository
+from tutor.storage.base import DuplicateEventError, Repository, SessionTx
 from tutor.storage.models import Attempt, Session, SessionStatus
 from tutor.workflow.errors import (
     EventConflict,
+    RateLimited,
     SessionClosed,
     SessionNotFound,
     StaleQuestion,
@@ -40,24 +39,24 @@ class SessionService:
     def __init__(
         self,
         catalog: Catalog,
-        repo: InMemoryRepository,
+        repo: Repository,
         grader: Grader,
         clock: Callable[[], datetime] = utc_now,
+        answers_per_minute: int = 10,
     ) -> None:
         self.catalog = catalog
         self.repo = repo
         self.grader = grader
         self.clock = clock
-        # One lock per session: grading awaits, so checks and writes must not interleave.
-        self._locks: defaultdict[UUID, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.answers_per_minute = answers_per_minute
 
-    async def get(self, session_id: UUID) -> Session:
-        session = await self.repo.get_session(session_id)
+    async def get(self, user_id: int, session_id: UUID) -> Session:
+        session = await self.repo.get_session(user_id, session_id)
         if session is None:
             raise SessionNotFound
         return session
 
-    async def start(self, skill: str | None = None) -> Session:
+    async def start(self, user_id: int, skill: str | None = None) -> Session:
         """Create and save a session.
 
         - No skill given: use the most overdue review's skill, else the catalog's first.
@@ -66,22 +65,22 @@ class SessionService:
           been, reuse the one attempted longest ago.
         """
         if skill is None:
-            skill = await self._default_skill()
+            skill = await self._default_skill(user_id)
         if skill not in self.catalog.skills():
             raise UnknownSkill
-        question = await self._pick_question(skill)
+        question = await self._pick_question(user_id, skill)
         session = Session(uuid4(), skill, question.id, question.version, self.clock())
-        await self.repo.save_session(session)
+        await self.repo.save_session(user_id, session)
         return session
 
-    async def _default_skill(self) -> str:
-        due = await self.repo.due_reviews(self.clock())
+    async def _default_skill(self, user_id: int) -> str:
+        due = await self.repo.due_reviews(user_id, self.clock())
         return due[0].skill if due else self.catalog.skills()[0]
 
-    async def _pick_question(self, skill: str) -> Question:
+    async def _pick_question(self, user_id: int, skill: str) -> Question:
         """Never-attempted question first, else the one attempted longest ago."""
         last_attempt: dict[str, datetime] = {}
-        for attempt in await self.repo.list_attempts():
+        for attempt in await self.repo.list_attempts(user_id):
             last_attempt[attempt.question_id] = max(
                 attempt.created_at, last_attempt.get(attempt.question_id, attempt.created_at)
             )
@@ -94,15 +93,19 @@ class SessionService:
             raise StaleQuestion
 
     async def use_hint(
-        self, session_id: UUID, event_id: UUID, question_id: str, question_version: int
+        self,
+        user_id: int,
+        session_id: UUID,
+        event_id: UUID,
+        question_id: str,
+        question_version: int,
     ) -> HintResult:
         """Reveal the next hint (repeat the last one when they run out).
 
         Replaying an event_id returns the same hint and counts nothing extra.
         """
-        await self.get(session_id)  # unknown ids must not allocate a lock
-        async with self._locks[session_id]:
-            session = await self.get(session_id)
+        async with self.repo.locked_session(user_id, session_id) as tx:
+            session = tx.session
             question = self.catalog.get(session.question_id)
             if event_id in session.hint_event_ids:
                 return HintResult(session, self._hint_text(question, session, event_id))
@@ -110,7 +113,7 @@ class SessionService:
             if session.status is SessionStatus.COMPLETED:
                 raise SessionClosed
             session = replace(session, hint_event_ids=(*session.hint_event_ids, event_id))
-            await self.repo.save_session(session)
+            await tx.save_session(session)
             return HintResult(session, self._hint_text(question, session, event_id))
 
     @staticmethod
@@ -120,6 +123,7 @@ class SessionService:
 
     async def submit_answer(
         self,
+        user_id: int,
         session_id: UUID,
         event_id: UUID,
         question_id: str,
@@ -131,13 +135,13 @@ class SessionService:
         - Replayed event_id for this session: return the stored attempt, don't regrade.
         - event_id used by another session: EventConflict.
         - Wrong question or version: StaleQuestion. Completed session: SessionClosed.
-        - Two identical requests arriving at the same moment must still grade once.
-          (What changes between your check and your write while you are awaiting?)
+        - Too many recent answers from this user: RateLimited (replays are free).
+        - Two identical requests arriving at the same moment must still grade once;
+          the repository serialises them on the session.
         """
-        await self.get(session_id)  # unknown ids must not allocate a lock
-        async with self._locks[session_id]:
-            session = await self.get(session_id)
-            stored = await self.repo.get_attempt(event_id)
+        async with self.repo.locked_session(user_id, session_id) as tx:
+            session = tx.session
+            stored = await tx.get_attempt(event_id)
             if stored is not None:
                 if stored.session_id != session_id:
                     raise EventConflict
@@ -145,9 +149,19 @@ class SessionService:
             self._check_question(session, question_id, question_version)
             if session.status is SessionStatus.COMPLETED:
                 raise SessionClosed
-            return await self._grade_and_commit(session, event_id, sql)
+            await self._check_rate(tx)
+            try:
+                return await self._grade_and_commit(tx, event_id, sql)
+            except DuplicateEventError as exc:  # same event won concurrently in another session
+                raise EventConflict from exc
 
-    async def _grade_and_commit(self, session: Session, event_id: UUID, sql: str) -> Attempt:
+    async def _check_rate(self, tx: SessionTx) -> None:
+        since = self.clock() - timedelta(seconds=60)
+        if await tx.count_recent_attempts(since) >= self.answers_per_minute:
+            raise RateLimited
+
+    async def _grade_and_commit(self, tx: SessionTx, event_id: UUID, sql: str) -> Attempt:
+        session = tx.session
         question = self.catalog.get(session.question_id)
         verdict = await self.grader.grade(question, sql)
         now = self.clock()
@@ -164,11 +178,11 @@ class SessionService:
         )
         review = next_review(
             session.skill,
-            await self.repo.get_review(session.skill),
+            await tx.get_review(session.skill),
             correct=verdict.correct,
             hints_used=session.hints_used,
             now=now,
         )
         completed = replace(session, status=SessionStatus.COMPLETED)
-        await self.repo.commit_graded(attempt, completed, review)
+        await tx.commit_graded(attempt, completed, review)
         return attempt
