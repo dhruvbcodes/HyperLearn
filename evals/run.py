@@ -74,7 +74,7 @@ async def index_sample_vault(
         chunks = chunk_markdown(text)
         vectors = await embedder.embed([f"{c.heading}\n{c.content}" for c in chunks])
         blob_hash = content_hash(text)
-        await notes.store_blob(user_id, blob_hash, chunks, vectors)
+        await notes.store_blob(user_id, blob_hash, chunks, vectors, len(text.encode("utf-8")))
         manifest[path] = blob_hash
     await notes.commit_manifest(user_id, vault_id, manifest)
     return notes, user_id, vault_id

@@ -9,11 +9,10 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from tutor.questions.catalog import Question
+from tutor.storage import locks
 from tutor.storage.postgres import PostgresRepository
 
 log = logging.getLogger("tutor.catalog")
-
-IMPORT_LOCK_ID = 727_002  # one importer at a time
 
 Outcome = Literal["inserted", "updated", "unchanged"]
 
@@ -53,7 +52,7 @@ class Candidate:
 
 
 def lock_importers(conn: Connection[Any]) -> None:
-    conn.execute("SELECT pg_advisory_xact_lock(%s)", (IMPORT_LOCK_ID,))
+    conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (locks.CATALOG_IMPORT, locks.GLOBAL_KEY))
 
 
 def upsert(conn: Connection[Any], item: Candidate) -> Outcome:

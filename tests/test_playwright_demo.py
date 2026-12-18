@@ -16,6 +16,7 @@ from tutor.questions.sources.playwright_demo import scrape
 
 pytestmark = pytest.mark.skipif(os.environ.get("RUN_PLAYWRIGHT") != "1", reason="RUN_PLAYWRIGHT=1")
 
+DEMO_KEY = "demo-key"
 DEMO = json.loads((PROJECT_ROOT / "fixtures" / "demo_source.json").read_text(encoding="utf-8"))
 
 
@@ -27,7 +28,12 @@ def free_port() -> int:
 
 @pytest.fixture(scope="module")
 def base_url():
-    settings = Settings(_env_file=None, allowed_hosts=["127.0.0.1"], secret_key="s")  # noqa: S106
+    settings = Settings(
+        _env_file=None,
+        allowed_hosts=["127.0.0.1"],
+        secret_key="s",  # noqa: S106
+        demo_key=DEMO_KEY,
+    )
     port = free_port()
     config = uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)
@@ -44,7 +50,7 @@ def base_url():
 
 async def test_scrape_reads_every_card(base_url):
     url = f"{base_url}/demo/questions#ignored"
-    items = await scrape(url)
+    items = await scrape(url, demo_key=DEMO_KEY)
     assert len(items) == 4
     by_id = {item.provider_id: item for item in items}
     for raw in DEMO["questions"]:
@@ -57,3 +63,8 @@ async def test_scrape_reads_every_card(base_url):
         assert item.hints == tuple(raw["hints"])
         assert item.license == DEMO["license"]
         assert item.source_url == f"{base_url}/demo/questions"
+
+
+async def test_scrape_without_the_key_finds_no_page(base_url):
+    with pytest.raises(Exception, match="CARD|article.question|Timeout"):
+        await scrape(f"{base_url}/demo/questions")

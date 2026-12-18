@@ -4,12 +4,14 @@ import asyncio
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from dataclasses import replace
+from datetime import UTC, datetime
 from uuid import UUID
 
 from tutor.progress.scheduler import Review
 from tutor.storage.base import DuplicateEventError
-from tutor.storage.models import Attempt, Session, User
+from tutor.storage.models import TOKEN_TTL, ApiToken, Attempt, Session, SessionStatus, User
+from tutor.storage.rate_limits import KEEP, should_prune, window_start
 from tutor.workflow.errors import SessionNotFound
 
 
@@ -25,8 +27,8 @@ class InMemorySessionTx:
     async def get_review(self, skill: str) -> Review | None:
         return await self._repo.get_review(self._user_id, skill)
 
-    async def count_recent_attempts(self, since: datetime) -> int:
-        return await self._repo.count_recent_attempts(self._user_id, since)
+    async def hit(self, bucket: str, limit: int, window_s: int, now: datetime) -> bool:
+        return await self._repo.hit(self._user_id, bucket, limit, window_s, now)
 
     async def save_session(self, session: Session) -> None:
         self._repo._sessions[session.id] = (self._user_id, session)
@@ -50,7 +52,9 @@ class InMemoryRepository:
         self._reviews: dict[tuple[int, str], Review] = {}
         self._users: dict[int, User] = {}
         self._github_ids: dict[int, int] = {}
-        self._tokens: dict[bytes, int] = {}
+        self._tokens: dict[bytes, tuple[int, ApiToken]] = {}
+        self._next_token_id = 1
+        self._hits: dict[tuple[int, str, datetime], int] = {}
         self._locks: defaultdict[UUID, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def save_session(self, user_id: int, session: Session) -> None:
@@ -80,8 +84,23 @@ class InMemoryRepository:
     async def list_attempts(self, user_id: int) -> list[Attempt]:
         return [a for owner, a in self._attempts.values() if owner == user_id]
 
-    async def count_recent_attempts(self, user_id: int, since: datetime) -> int:
-        return sum(a.created_at >= since for a in await self.list_attempts(user_id))
+    async def count_open_sessions(self, user_id: int) -> int:
+        return sum(
+            owner == user_id and s.status is SessionStatus.AWAITING_ANSWER
+            for owner, s in self._sessions.values()
+        )
+
+    async def hit(
+        self, user_id: int, bucket: str, limit: int, window_s: int, now: datetime
+    ) -> bool:
+        """A refused hit is not counted, matching a Postgres transaction that rolls back."""
+        key = (user_id, bucket, window_start(now, window_s))
+        if self._hits.get(key, 0) >= limit:
+            return False
+        self._hits[key] = self._hits.get(key, 0) + 1
+        if should_prune():
+            self._hits = {k: n for k, n in self._hits.items() if k[2] >= now - KEEP}
+        return True
 
     async def get_review(self, user_id: int, skill: str) -> Review | None:
         return self._reviews.get((user_id, skill))
@@ -92,15 +111,39 @@ class InMemoryRepository:
 
     async def upsert_github_user(self, github_id: int, login: str) -> int:
         user_id = self._github_ids.setdefault(github_id, len(self._github_ids) + 1)
-        self._users[user_id] = User(user_id, login)
+        known = self._users.get(user_id)
+        self._users[user_id] = replace(known, login=login) if known else User(user_id, login)
         return user_id
 
     async def get_user(self, user_id: int) -> User | None:
         return self._users.get(user_id)
 
-    async def create_api_token(self, user_id: int, name: str, token_hash: bytes) -> None:
-        self._tokens[token_hash] = user_id
+    async def bump_session_version(self, user_id: int) -> None:
+        user = self._users[user_id]
+        self._users[user_id] = replace(user, session_version=user.session_version + 1)
+
+    async def create_api_token(
+        self, user_id: int, name: str, token_hash: bytes, expires_at: datetime | None = None
+    ) -> None:
+        now = datetime.now(UTC)
+        token = ApiToken(self._next_token_id, name, now, None, expires_at or now + TOKEN_TTL)
+        self._next_token_id += 1
+        self._tokens[token_hash] = (user_id, token)
 
     async def user_for_token(self, token_hash: bytes) -> User | None:
-        user_id = self._tokens.get(token_hash)
-        return self._users.get(user_id) if user_id is not None else None
+        found = self._tokens.get(token_hash)
+        if found is None or found[1].expires_at <= datetime.now(UTC):
+            return None
+        user_id, token = found
+        self._tokens[token_hash] = (user_id, replace(token, last_used_at=datetime.now(UTC)))
+        return self._users.get(user_id)
+
+    async def list_api_tokens(self, user_id: int) -> list[ApiToken]:
+        return [t for owner, t in self._tokens.values() if owner == user_id]
+
+    async def delete_api_token(self, user_id: int, token_id: int) -> bool:
+        for token_hash, (owner, token) in self._tokens.items():
+            if owner == user_id and token.id == token_id:
+                del self._tokens[token_hash]
+                return True
+        return False

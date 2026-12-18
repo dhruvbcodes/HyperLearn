@@ -18,15 +18,19 @@ REFERENCE = "pre.reference"
 HINT = "ol.hints li"
 
 
-async def scrape(url: str) -> list[ImportedQuestion]:
-    """Every question card on the page. Malformed cards come back with empty fields."""
+async def scrape(url: str, demo_key: str | None = None) -> list[ImportedQuestion]:
+    """Every question card on the page. Malformed cards come back with empty fields.
+
+    `demo_key` is sent as X-Demo-Key, which the page requires.
+    """
     from playwright.async_api import async_playwright
 
     page_url = urldefrag(url).url
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(headless=True)
         try:
-            page = await browser.new_page()
+            headers = {"X-Demo-Key": demo_key} if demo_key else {}
+            page = await browser.new_page(extra_http_headers=headers)
             page.set_default_timeout(TIMEOUT_MS)
             await page.goto(page_url)
             await page.wait_for_selector(CARD)

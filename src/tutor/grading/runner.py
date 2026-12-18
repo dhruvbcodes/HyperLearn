@@ -10,6 +10,8 @@ from tutor.grading import sandbox
 from tutor.grading.models import RunOutcome, RunStatus
 
 WORKER_COMMAND = (sys.executable, "-I", str(Path(sandbox.__file__)))
+MAX_OUTPUT_BYTES = 2_000_000  # the worker caps its result at 1 MB; anything near this is hostile
+READ_CHUNK = 65_536
 
 
 CPU_KILL_SIGNALS = (signal.SIGXCPU, signal.SIGKILL)
@@ -30,6 +32,37 @@ def _parse(stdout: bytes) -> RunOutcome:
         )
     except (ValueError, KeyError, TypeError):
         return _internal("Sandbox returned unreadable output.")
+
+
+async def _send(process: asyncio.subprocess.Process, payload: bytes) -> None:
+    """Hand the request to the worker. A worker that already died is judged by its exit code."""
+    stdin = process.stdin
+    assert stdin is not None  # noqa: S101 (created with PIPE)
+    try:
+        stdin.write(payload)
+        await stdin.drain()
+        stdin.close()
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+
+
+async def _read_bounded(stream: asyncio.StreamReader, limit: int) -> bytes | None:
+    """Everything up to EOF, or None as soon as more than `limit` bytes arrive."""
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await stream.read(READ_CHUNK):
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _exchange(process: asyncio.subprocess.Process, payload: bytes) -> bytes | None:
+    """Send the request and read the reply, never holding more than the output cap."""
+    await _send(process, payload)
+    assert process.stdout is not None  # noqa: S101 (created with PIPE)
+    return await _read_bounded(process.stdout, MAX_OUTPUT_BYTES)
 
 
 class SandboxRunner:
@@ -57,19 +90,23 @@ class SandboxRunner:
             *WORKER_COMMAND,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
             env={},
             start_new_session=True,
         )
         try:
             async with asyncio.timeout(self.timeout_s):
-                stdout, _ = await process.communicate(payload)
+                stdout = await _exchange(process, payload)
+                if stdout is not None:
+                    await process.wait()
         except TimeoutError:
             return RunOutcome(RunStatus.TIMEOUT, message="Query took too long.")
         finally:
             if process.returncode is None:
                 process.kill()
                 await process.wait()
+        if stdout is None:
+            return RunOutcome(RunStatus.TOO_LARGE, message="The result is too large.")
         if process.returncode in tuple(-s for s in CPU_KILL_SIGNALS):
             return RunOutcome(RunStatus.TIMEOUT, message="Query used too much CPU.")
         if process.returncode != 0:

@@ -76,3 +76,21 @@ def test_slow_query_times_out():
 
 def test_blob_result_survives_json():
     json.dumps(execute_query(SETUP, "SELECT x'00ff'"))
+
+
+WIDE = ", ".join(f"printf('%.*c', {{n}}, 'x') AS c{i}" for i in range(20))
+
+
+def test_wide_result_is_too_large():
+    query = f"SELECT {WIDE.format(n=9000)} FROM t a, t b, t c"
+    assert execute_query(MANY_ROWS, query)["status"] == "too_large"
+
+
+def test_oversized_value_is_too_large():
+    query = f"SELECT {WIDE.format(n=99000)} FROM t a, t b"
+    assert execute_query(MANY_ROWS, query)["status"] == "too_large"
+
+
+def test_column_count_is_limited():
+    columns = ", ".join(f"{i} AS c{i}" for i in range(65))
+    assert execute_query(SETUP, f"SELECT {columns}")["status"] != "ok"

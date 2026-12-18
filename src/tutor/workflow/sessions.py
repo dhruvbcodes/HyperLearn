@@ -1,8 +1,10 @@
 """Session rules. Code owns transitions, attempt counts and progress."""
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
+from functools import partial
 from typing import Protocol
 from uuid import UUID, uuid4
 
@@ -19,8 +21,13 @@ from tutor.workflow.errors import (
     SessionClosed,
     SessionNotFound,
     StaleQuestion,
+    TooManyOpenSessions,
     UnknownSkill,
 )
+
+MAX_OPEN_SESSIONS = 20
+ANSWER_BUCKET = "answer"
+RATE_WINDOW_S = 60
 
 
 class Grader(Protocol):
@@ -55,6 +62,8 @@ class SessionService:
         self.grader = grader
         self.clock = clock
         self.answers_per_minute = answers_per_minute
+        # Same-instance duplicates of an event being graded share one grading call.
+        self._grading: dict[tuple[UUID, UUID], asyncio.Task[Verdict]] = {}
 
     @property
     def catalog(self) -> Catalog:
@@ -81,6 +90,8 @@ class SessionService:
           with the catalog as fallback). Prefer one that has never been attempted. If all
           have been, reuse the one attempted longest ago.
         """
+        if await self.repo.count_open_sessions(user_id) >= MAX_OPEN_SESSIONS:
+            raise TooManyOpenSessions
         await self.store.refresh_if_stale()
         if skill is None:
             skill = await self._default_skill(user_id)
@@ -129,14 +140,14 @@ class SessionService:
 
         Replaying an event_id returns the same hint and counts nothing extra.
         """
+        # The question is resolved first: loading it may need a connection of its own.
+        question = await self.question((await self.get(user_id, session_id)).question_id)
         async with self.repo.locked_session(user_id, session_id) as tx:
             session = tx.session
-            question = await self.question(session.question_id)
             if event_id in session.hint_event_ids:
                 return self._hint_result(question, session, event_id)
             self.check_question(session, question_id, question_version)
-            if session.status is SessionStatus.COMPLETED:
-                raise SessionClosed
+            self._require_open(session)
             session = replace(session, hint_event_ids=(*session.hint_event_ids, event_id))
             await tx.save_session(session)
             return self._hint_result(question, session, event_id)
@@ -147,6 +158,11 @@ class SessionService:
         level = min(session.hint_event_ids.index(event_id), total - 1)
         return HintResult(session, question.hints[level], level + 1, total)
 
+    @staticmethod
+    def _require_open(session: Session) -> None:
+        if session.status is SessionStatus.COMPLETED:
+            raise SessionClosed
+
     async def submit_answer(
         self,
         user_id: int,
@@ -156,60 +172,104 @@ class SessionService:
         question_version: int,
         answer: str,
     ) -> Attempt:
-        """Grade once, then record attempt, completed session and next review together.
+        """Grade, then record attempt, completed session and next review together.
 
         - Replayed event_id for this session: return the stored attempt, don't regrade.
         - event_id used by another session: EventConflict.
         - Wrong question or version: StaleQuestion. Completed session: SessionClosed.
         - Too many recent answers from this user: RateLimited (replays are free).
-        - Two identical requests arriving at the same moment must still grade once;
-          the repository serialises them on the session.
+
+        No connection is held while grading, which can take many seconds. Instead:
+        1. a short transaction admits the answer (checks, rate limit);
+        2. grading runs with nothing locked;
+        3. a second short transaction re-checks and records. The attempts primary key
+           still allows exactly one attempt per event, so two requests grading the same
+           event at once (on different instances) both end up with the stored attempt.
         """
+        question = await self.question((await self.get(user_id, session_id)).question_id)
+        replayed = await self._admit(user_id, session_id, event_id, question_id, question_version)
+        if replayed is not None:
+            return replayed
+        verdict = await self._grade_once(session_id, event_id, question, answer)
+        return await self._record(user_id, session_id, event_id, question, verdict)
+
+    async def _admit(
+        self,
+        user_id: int,
+        session_id: UUID,
+        event_id: UUID,
+        question_id: str,
+        question_version: int,
+    ) -> Attempt | None:
+        """The stored attempt for a replayed event, or None once this answer may be graded."""
         async with self.repo.locked_session(user_id, session_id) as tx:
-            session = tx.session
-            stored = await tx.get_attempt(event_id)
+            stored = await self._stored_attempt(tx, session_id, event_id)
             if stored is not None:
-                if stored.session_id != session_id:
-                    raise EventConflict
                 return stored
-            self.check_question(session, question_id, question_version)
-            if session.status is SessionStatus.COMPLETED:
-                raise SessionClosed
-            await self._check_rate(tx)
+            self.check_question(tx.session, question_id, question_version)
+            self._require_open(tx.session)
+            if not await tx.hit(
+                ANSWER_BUCKET, self.answers_per_minute, RATE_WINDOW_S, self.clock()
+            ):
+                raise RateLimited
+        return None
+
+    @staticmethod
+    async def _stored_attempt(tx: SessionTx, session_id: UUID, event_id: UUID) -> Attempt | None:
+        stored = await tx.get_attempt(event_id)
+        if stored is not None and stored.session_id != session_id:
+            raise EventConflict
+        return stored
+
+    async def _grade_once(
+        self, session_id: UUID, event_id: UUID, question: Question, answer: str
+    ) -> Verdict:
+        key = (session_id, event_id)
+        task = self._grading.get(key)
+        if task is None:
+            task = self._grading[key] = asyncio.create_task(self.grader.grade(question, answer))
+            task.add_done_callback(partial(self._grading_done, key))
+        # Shielded: one caller giving up must not cancel grading another caller waits on.
+        return await asyncio.shield(task)
+
+    def _grading_done(self, key: tuple[UUID, UUID], task: asyncio.Task[Verdict]) -> None:
+        self._grading.pop(key, None)
+        if not task.cancelled():
+            task.exception()  # mark retrieved; callers see it through their own await
+
+    async def _record(
+        self, user_id: int, session_id: UUID, event_id: UUID, question: Question, verdict: Verdict
+    ) -> Attempt:
+        async with self.repo.locked_session(user_id, session_id) as tx:
+            stored = await self._stored_attempt(tx, session_id, event_id)
+            if stored is not None:
+                return stored  # a duplicate finished first
+            session = tx.session
+            self._require_open(session)  # a different answer completed the session meanwhile
+            now = self.clock()
+            attempt = Attempt(
+                event_id=event_id,
+                session_id=session.id,
+                question_id=question.id,
+                question_version=question.version,
+                skill=session.skill,
+                correct=verdict.correct,
+                feedback=verdict.feedback,
+                hints_used=session.hints_used,
+                created_at=now,
+                details=verdict.details,
+            )
+            review = next_review(
+                session.skill,
+                await tx.get_review(session.skill),
+                correct=verdict.correct,
+                hints_used=session.hints_used,
+                now=now,
+            )
             try:
-                return await self._grade_and_commit(tx, event_id, answer)
+                await tx.commit_graded(
+                    attempt, replace(session, status=SessionStatus.COMPLETED), review
+                )
             except DuplicateEventError as exc:  # same event won concurrently in another session
                 raise EventConflict from exc
-
-    async def _check_rate(self, tx: SessionTx) -> None:
-        since = self.clock() - timedelta(seconds=60)
-        if await tx.count_recent_attempts(since) >= self.answers_per_minute:
-            raise RateLimited
-
-    async def _grade_and_commit(self, tx: SessionTx, event_id: UUID, answer: str) -> Attempt:
-        session = tx.session
-        question = await self.question(session.question_id)
-        verdict = await self.grader.grade(question, answer)
-        now = self.clock()
-        attempt = Attempt(
-            event_id=event_id,
-            session_id=session.id,
-            question_id=question.id,
-            question_version=question.version,
-            skill=session.skill,
-            correct=verdict.correct,
-            feedback=verdict.feedback,
-            hints_used=session.hints_used,
-            created_at=now,
-            details=verdict.details,
-        )
-        review = next_review(
-            session.skill,
-            await tx.get_review(session.skill),
-            correct=verdict.correct,
-            hints_used=session.hints_used,
-            now=now,
-        )
-        completed = replace(session, status=SessionStatus.COMPLETED)
-        await tx.commit_graded(attempt, completed, review)
-        return attempt
+            return attempt

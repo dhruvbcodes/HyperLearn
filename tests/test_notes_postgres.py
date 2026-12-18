@@ -37,7 +37,7 @@ def db_url():
 @pytest.fixture
 def client(db_url):
     with psycopg.connect(db_url, autocommit=True) as conn:
-        conn.execute("TRUNCATE users RESTART IDENTITY CASCADE")
+        conn.execute("TRUNCATE users, rate_limits RESTART IDENTITY CASCADE")
     settings = Settings(
         _env_file=None,
         allowed_hosts=["testserver"],
@@ -319,3 +319,117 @@ def test_invalid_input_rejected(alice, url, body):
 def test_requires_authentication(client):
     for method, url in (("get", "/vaults"), ("post", "/search"), ("get", "/reviews/export.md")):
         assert getattr(client, method)(url).status_code == 401
+
+
+# --- quotas, shared limits and lock keys ---
+
+
+def put(client, name, *files):
+    body = {"files": [{"path": path, "content": text} for path, text in files]}
+    return client.post(f"/vaults/{name}/sync/files", json=body)
+
+
+def open_vault(client, name):
+    return client.post(f"/vaults/{name}/sync/commit", json={"manifest": {}})
+
+
+def test_vaults_are_limited_per_user(alice, bob):
+    assert [open_vault(alice, f"v{i}").status_code for i in range(3)] == [200] * 3
+    assert open_vault(alice, "v3").status_code == 413
+    assert open_vault(alice, "v0").status_code == 200  # an existing vault is still usable
+    assert open_vault(bob, "v3").status_code == 200
+
+
+def test_note_bytes_are_limited_per_user(alice, bob, db_url, monkeypatch):
+    monkeypatch.setattr("tutor.notes.repository.MAX_BLOB_BYTES", 100)
+    assert put(alice, "demo", ("a.md", "# A\n" + "x" * 200)).status_code == 413
+    assert count(db_url, "note_blobs") == 0 and count(db_url, "chunks") == 0
+    assert put(alice, "demo", ("small.md", "# S\nhi")).status_code == 200
+    assert put(bob, "demo", ("a.md", "# A\n" + "y" * 90)).status_code == 200  # their own share
+
+
+def test_chunks_are_limited_per_user(alice, db_url, monkeypatch):
+    monkeypatch.setattr("tutor.notes.repository.MAX_CHUNKS", 2)
+    assert put(alice, "demo", ("a.md", "# One\nfirst\n\n# Two\nsecond")).status_code == 200
+    stored = count(db_url, "chunks")
+    assert put(alice, "demo", ("b.md", "# Three\nthird\n\n# Four\nfourth")).status_code == 413
+    assert count(db_url, "chunks") == stored
+
+
+def test_stale_uploads_are_purged_when_planning_a_sync(alice, bob, db_url):
+    put(alice, "demo", ("old.md", "# Old\nnever committed"))
+    put(alice, "demo", ("new.md", "# New\nnever committed either"))
+    put(bob, "demo", ("old.md", "# Bobs\nnever committed"))
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute(
+            "UPDATE note_blobs SET created_at = now() - interval '2 hours' "
+            "WHERE hash IN (SELECT hash FROM note_blobs ORDER BY created_at LIMIT 1)"
+        )
+        conn.execute(
+            "UPDATE note_blobs SET created_at = now() - interval '2 hours' WHERE user_id = 2"
+        )
+    assert alice.post("/vaults/demo/sync/plan", json={"manifest": {}}).status_code == 200
+    with psycopg.connect(db_url) as conn:
+        left = conn.execute(
+            "SELECT user_id, count(*) FROM note_blobs GROUP BY 1 ORDER BY 1"
+        ).fetchall()
+    assert left == [(1, 1), (2, 1)]  # alice lost her stale blob only; bob's waits for his own plan
+
+
+def test_a_committed_blob_is_never_purged(alice, vault, db_url):
+    sync(alice, vault)
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute("UPDATE note_blobs SET created_at = now() - interval '2 hours'")
+    before = count(db_url, "note_blobs")
+    alice.post("/vaults/demo/sync/plan", json={"manifest": {}})
+    assert count(db_url, "note_blobs") == before
+
+
+def test_sync_uploads_are_rate_limited(alice, bob):
+    alice.app.state.settings.sync_per_minute = 2
+    codes = [put(alice, "demo", ("a.md", f"# A\n{i}")).status_code for i in range(3)]
+    assert codes == [200, 200, 429]
+    assert put(bob, "demo", ("a.md", "# A\nhi")).status_code == 200
+
+
+def test_explain_limit_is_per_user_and_shared(alice, bob, vault):
+    alice.app.state.settings.explain_per_minute = 2
+    alice.app.state.llm_factory = lambda: FakeLLM(ExplanationOut(answer="a", grounded=False))
+    codes = [alice.post("/explain", json={"query": "ties"}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    assert bob.post("/explain", json={"query": "ties"}).status_code == 200
+
+
+def test_daily_llm_budget_is_shared_by_everyone(alice, bob):
+    from tutor.llm.budget import LlmBudget
+
+    app = alice.app
+    app.state.llm_budget = LlmBudget(app.state.repo, 2)
+    app.state.llm_factory = lambda: FakeLLM(ExplanationOut(answer="a", grounded=False))
+    assert alice.post("/explain", json={"query": "ties"}).status_code == 200
+    assert bob.post("/explain", json={"query": "ties"}).status_code == 200
+    response = alice.post("/explain", json={"query": "ties"})
+    assert response.status_code == 503 and "budget" in response.json()["detail"]
+
+
+def test_user_locks_use_the_two_key_form(alice, db_url):
+    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import TimeoutError as FutureTimeout
+
+    from tutor.storage import locks
+
+    with psycopg.connect(db_url) as conn:
+        user_id = conn.execute("SELECT id FROM users WHERE login = 'user1'").fetchone()[0]
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (user_id,))  # the old one-key form
+        assert open_vault(alice, "free").status_code == 200  # no longer the key in use
+        conn.rollback()
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(%s, %s)",
+            (locks.USER_NOTES_COMMIT, locks.user_key(user_id)),
+        )
+        with ThreadPoolExecutor(1) as pool:
+            blocked = pool.submit(open_vault, alice, "blocked")
+            with pytest.raises(FutureTimeout):
+                blocked.result(timeout=1)
+            conn.rollback()  # releases the lock
+            assert blocked.result(timeout=10).status_code == 200

@@ -69,6 +69,14 @@ class TokenRequest(StrictModel):
     name: str = Field(min_length=1, max_length=64)
 
 
+class TokenInfo(BaseModel):
+    id: int
+    name: str
+    created_at: datetime
+    last_used_at: datetime | None
+    expires_at: datetime
+
+
 class TokenResponse(BaseModel):
     name: str
     token: str

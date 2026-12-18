@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import psycopg
@@ -10,6 +11,8 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from fakes import Clock, FakeGrader, answer, hint
+from tutor.questions.store import CatalogStore
+from tutor.storage import rate_limits
 from tutor.storage.migrate import MIGRATIONS_DIR, apply_migrations
 from tutor.storage.models import SessionStatus
 from tutor.storage.postgres import PostgresRepository
@@ -40,7 +43,7 @@ def db_url():
 @pytest.fixture
 async def repo(db_url):
     with psycopg.connect(db_url, autocommit=True) as conn:
-        conn.execute("TRUNCATE users RESTART IDENTITY CASCADE")
+        conn.execute("TRUNCATE users, rate_limits RESTART IDENTITY CASCADE")
     repository = PostgresRepository(db_url)
     await repository.open()
     yield repository
@@ -172,3 +175,162 @@ async def test_attempt_details_survive_storage_and_replay(service, alice):
     assert (await service.repo.get_attempt(event_id)).details == saved.details
     plain = await answer(service, alice, await service.start(alice, "gaps"))
     assert plain.details is None
+
+
+# --- no connection is held across slow work ---
+
+
+@pytest.fixture
+async def tiny_repo(db_url):
+    """One pooled connection: anything that needs a second one while holding the first hangs."""
+    repository = PostgresRepository(db_url, max_size=1)
+    await repository.open()
+    yield repository
+    await repository.close()
+
+
+class NeedsAConnection(FakeGrader):
+    def __init__(self, repo):
+        super().__init__()
+        self.repo = repo
+
+    async def grade(self, question, sql):
+        await self.repo.get_user(1)  # takes a pooled connection, like a real grader's queue wait
+        return await super().grade(question, sql)
+
+
+async def test_grading_holds_no_connection(catalog, tiny_repo, clock, alice):
+    service = SessionService(catalog, tiny_repo, NeedsAConnection(tiny_repo), clock)
+    session = await service.start(alice, "ties")
+    async with asyncio.timeout(5):
+        assert (await answer(service, alice, session)).correct
+
+
+class LoadsThroughTheRepo:
+    def __init__(self, repo, question):
+        self.repo, self.question = repo, question
+
+    async def load_imported(self):
+        async with self.repo.connection() as conn:
+            await conn.execute("SELECT 1")
+        return [self.question]
+
+
+async def test_hint_loads_the_question_before_locking(catalog, tiny_repo, clock, alice):
+    from test_catalog_store import sql_question
+
+    imported = sql_question("imp:b", "brand-new", "new-topic")
+    source = LoadsThroughTheRepo(tiny_repo, imported)
+    session = await SessionService(
+        CatalogStore(catalog, source), tiny_repo, FakeGrader(), clock
+    ).start(alice, "brand-new")
+    cold = SessionService(CatalogStore(catalog, source), tiny_repo, FakeGrader(), clock)
+    async with asyncio.timeout(5):  # a cold instance must load the import to show the hint
+        assert (await hint(cold, alice, session, uuid4())).level == 1
+        assert (await answer(cold, alice, session)).correct
+
+
+async def test_duplicates_on_two_instances_record_one_attempt(catalog, db_url, clock, alice):
+    other = PostgresRepository(db_url)
+    await other.open()
+    try:
+        first = SessionService(catalog, PostgresRepository(db_url), FakeGrader(), clock)
+        second = SessionService(catalog, other, FakeGrader(), clock)
+        session = await first.start(alice, "ties")
+        event_id = uuid4()
+        a, b = await asyncio.gather(
+            answer(first, alice, session, event_id=event_id),
+            answer(second, alice, session, event_id=event_id),
+        )
+        assert a == b
+        assert len(await other.list_attempts(alice)) == 1
+    finally:
+        await other.close()
+        await first.repo.close()
+
+
+# --- shared rate limits ---
+
+NOW = datetime(2026, 1, 1, 12, 0, 30, tzinfo=UTC)
+
+
+async def test_hits_are_counted_atomically_across_connections(repo, alice):
+    results = await asyncio.gather(*(repo.hit(alice, "b", 5, 60, NOW) for _ in range(20)))
+    assert results.count(True) == 5
+
+
+async def test_hit_windows_users_and_buckets_are_separate(repo, alice, bob):
+    assert await repo.hit(alice, "b", 1, 60, NOW)
+    assert not await repo.hit(alice, "b", 1, 60, NOW)
+    assert await repo.hit(bob, "b", 1, 60, NOW)
+    assert await repo.hit(alice, "other", 1, 60, NOW)
+    assert await repo.hit(alice, "b", 1, 60, NOW + timedelta(seconds=60))
+
+
+async def test_global_bucket_needs_no_user(repo):
+    assert await repo.hit(rate_limits.GLOBAL_USER_ID, "llm-global", 1, 86_400, NOW)
+    assert not await repo.hit(rate_limits.GLOBAL_USER_ID, "llm-global", 1, 86_400, NOW)
+
+
+async def test_old_windows_are_pruned(repo, alice, db_url, monkeypatch):
+    await repo.hit(alice, "b", 5, 60, NOW)
+    monkeypatch.setattr("tutor.storage.postgres.should_prune", lambda: True)
+    await repo.hit(alice, "b", 5, 60, NOW + timedelta(days=3))
+    with psycopg.connect(db_url) as conn:
+        starts = [r[0] for r in conn.execute("SELECT window_start FROM rate_limits")]
+    assert len(starts) == 1 and starts[0] > NOW + timedelta(days=2)
+
+
+async def test_rate_limit_is_shared_between_instances(catalog, db_url, clock, alice):
+    other = PostgresRepository(db_url)
+    await other.open()
+    try:
+        first = SessionService(catalog, PostgresRepository(db_url), FakeGrader(), clock, 1)
+        second = SessionService(catalog, other, FakeGrader(), clock, 1)
+        await answer(first, alice, await first.start(alice, "ties"))
+        with pytest.raises(RateLimited):
+            await answer(second, alice, await second.start(alice, "gaps"))
+    finally:
+        await other.close()
+        await first.repo.close()
+
+
+# --- tokens and browser sessions ---
+
+
+async def test_expired_token_finds_no_user_and_is_not_marked_used(repo, alice, db_url):
+    await repo.create_api_token(alice, "old", b"old", expires_at=NOW - timedelta(days=200))
+    await repo.create_api_token(alice, "fresh", b"fresh")
+    assert await repo.user_for_token(b"old") is None
+    assert (await repo.user_for_token(b"fresh")).id == alice
+    old, fresh = await repo.list_api_tokens(alice)
+    assert old.last_used_at is None and fresh.last_used_at is not None
+    assert timedelta(days=89) < fresh.expires_at - datetime.now(UTC) <= timedelta(days=90)
+
+
+async def test_tokens_are_listed_and_deleted_per_user(repo, alice, bob):
+    await repo.create_api_token(alice, "mine", b"a")
+    await repo.create_api_token(bob, "theirs", b"b")
+    (mine,) = await repo.list_api_tokens(alice)
+    assert not await repo.delete_api_token(bob, mine.id)
+    assert await repo.user_for_token(b"a") is not None
+    assert await repo.delete_api_token(alice, mine.id)
+    assert await repo.user_for_token(b"a") is None
+    assert not await repo.delete_api_token(alice, mine.id)
+
+
+async def test_session_version_starts_at_one_and_bumps(repo, alice):
+    assert (await repo.get_user(alice)).session_version == 1
+    await repo.bump_session_version(alice)
+    assert (await repo.get_user(alice)).session_version == 2
+    await repo.upsert_github_user(1, "alice-renamed")
+    assert (await repo.get_user(alice)).session_version == 2
+
+
+async def test_open_sessions_are_counted_per_user(service, repo, alice, bob):
+    first = await service.start(alice, "ties")
+    await service.start(alice, "gaps")
+    await service.start(bob, "ties")
+    assert await repo.count_open_sessions(alice) == 2
+    await answer(service, alice, first)
+    assert await repo.count_open_sessions(alice) == 1

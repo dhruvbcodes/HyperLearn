@@ -11,17 +11,18 @@ import httpx
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import RedirectResponse
 
-from tutor.api.schemas import TokenRequest, TokenResponse, UserResponse
+from tutor.api.schemas import TokenInfo, TokenRequest, TokenResponse, UserResponse
 from tutor.config import Settings
 from tutor.storage.base import Repository
 from tutor.storage.models import User
-from tutor.workflow.errors import LoginFailed, LoginUnavailable, Unauthorized
+from tutor.workflow.errors import LoginFailed, LoginUnavailable, TokenNotFound, Unauthorized
 
 GITHUB_AUTHORIZE = "https://github.com/login/oauth/authorize"
 GITHUB_TOKEN = "https://github.com/login/oauth/access_token"  # noqa: S105
 GITHUB_USER = "https://api.github.com/user"
 TOKEN_PREFIX = "hl_"  # noqa: S105
 DEV_GITHUB_ID = 0
+SESSION_VERSION_KEY = "sv"
 
 HttpClientFactory = Callable[[], httpx.AsyncClient]
 
@@ -50,7 +51,8 @@ async def cookie_user(request: Request, repo: Repo) -> User:
     """Browser session only. Used where a leaked or ambient token must not suffice."""
     user_id = request.session.get("user_id")
     user = await repo.get_user(user_id) if isinstance(user_id, int) else None
-    if user is None:
+    # A cookie from before "log out everywhere" carries an older version and is dead.
+    if user is None or request.session.get(SESSION_VERSION_KEY) != user.session_version:
         raise Unauthorized
     return user
 
@@ -74,9 +76,13 @@ CookieUser = Annotated[User, Depends(cookie_user)]
 router = APIRouter()
 
 
-def login_session(request: Request, user_id: int) -> None:
+async def login_session(request: Request, repo: Repository, user_id: int) -> None:
+    user = await repo.get_user(user_id)
+    if user is None:
+        raise Unauthorized
     request.session.clear()  # drop any pre-login state, so a planted session cannot be reused
     request.session["user_id"] = user_id
+    request.session[SESSION_VERSION_KEY] = user.session_version
 
 
 @router.get("/auth/login")
@@ -147,12 +153,20 @@ async def callback(
             github_id, login_name = await fetch_github_profile(client, settings, code)
     except (httpx.HTTPError, KeyError, ValueError, TypeError):
         raise LoginFailed from None  # never echo GitHub's response
-    login_session(request, await repo.upsert_github_user(github_id, login_name))
+    await login_session(request, repo, await repo.upsert_github_user(github_id, login_name))
     return RedirectResponse("/")
 
 
 @router.post("/auth/logout", status_code=204)
 async def logout(request: Request) -> Response:
+    request.session.clear()
+    return Response(status_code=204)
+
+
+@router.post("/auth/logout-everywhere", status_code=204)
+async def logout_everywhere(request: Request, user: CookieUser, repo: Repo) -> Response:
+    """Invalidate every browser session of this user, including this one. API tokens stay."""
+    await repo.bump_session_version(user.id)
     request.session.clear()
     return Response(status_code=204)
 
@@ -169,11 +183,32 @@ async def create_token(body: TokenRequest, user: CookieUser, repo: Repo) -> Toke
     return TokenResponse(name=body.name, token=token)  # shown once; only the hash is stored
 
 
+@router.get("/tokens")
+async def list_tokens(user: CookieUser, repo: Repo) -> list[TokenInfo]:
+    return [
+        TokenInfo(
+            id=t.id,
+            name=t.name,
+            created_at=t.created_at,
+            last_used_at=t.last_used_at,
+            expires_at=t.expires_at,
+        )
+        for t in await repo.list_api_tokens(user.id)
+    ]
+
+
+@router.delete("/tokens/{token_id}", status_code=204)
+async def revoke_token(token_id: int, user: CookieUser, repo: Repo) -> Response:
+    if not await repo.delete_api_token(user.id, token_id):
+        raise TokenNotFound
+    return Response(status_code=204)
+
+
 # Local shortcut. app.py mounts it only when both dev_login and debug are on.
 dev_router = APIRouter()
 
 
 @dev_router.post("/auth/dev-login")
 async def dev_login(request: Request, repo: Repo) -> UserResponse:
-    login_session(request, await repo.upsert_github_user(DEV_GITHUB_ID, "dev"))
+    await login_session(request, repo, await repo.upsert_github_user(DEV_GITHUB_ID, "dev"))
     return UserResponse(login="dev")

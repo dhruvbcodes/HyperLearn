@@ -10,9 +10,11 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 import sys
 from dataclasses import asdict, dataclass
+from functools import partial
 from urllib.parse import urlsplit
 
 import psycopg
@@ -164,11 +166,17 @@ async def run_import(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tutor-import", description=__doc__)
     parser.add_argument("--source", required=True, help="URL of the demo question page")
+    parser.add_argument(
+        "--demo-key",
+        default=os.environ.get("IMPORT_DEMO_KEY"),
+        help="X-Demo-Key for the demo page (default: $IMPORT_DEMO_KEY)",
+    )
     parser.add_argument("--dry-run", action="store_true", help="do everything, then roll back")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
-        counts = asyncio.run(run_import(scrape, args.source, Settings(), dry_run=args.dry_run))
+        scraper = partial(scrape, demo_key=args.demo_key) if args.demo_key else scrape
+        counts = asyncio.run(run_import(scraper, args.source, Settings(), dry_run=args.dry_run))
     except ImportFailed as exc:
         print(f"import failed: {exc}", file=sys.stderr)
         return 1

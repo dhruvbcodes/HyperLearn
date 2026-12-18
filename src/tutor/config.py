@@ -18,6 +18,15 @@ class Settings(BaseSettings):
     grader_timeout_s: float = Field(3.0, gt=0, le=30)
     grader_concurrency: int = Field(2, ge=1, le=16)
     answers_per_minute: int = Field(10, ge=1)
+    explain_per_minute: int = Field(10, ge=1)
+    sessions_per_minute: int = Field(30, ge=1)
+    sync_per_minute: int = Field(30, ge=1)
+    # Shared across every user and instance: the free LLM tier is one pool.
+    llm_daily_calls: int = Field(500, ge=1)
+    # Serverless instances each hold their own pool; keep this times the instance count modest.
+    db_pool_max: int = Field(8, ge=1, le=32)
+    # Required in the X-Demo-Key header to read the demo question page. Unset hides the page.
+    demo_key: SecretStr | None = None
 
     # Storage. No database URL means the in-memory repository.
     database_url: str | None = Field(

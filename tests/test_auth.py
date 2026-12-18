@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -218,3 +219,106 @@ def test_request_id_and_generic_500():
         assert response.headers["x-request-id"]
         assert response.headers["x-frame-options"] == "DENY"
         assert client.get("/healthz").headers["x-request-id"] != response.headers["x-request-id"]
+
+
+def test_not_implemented_errors_are_generic_500s():
+    app = create_app(make_settings())
+
+    @app.get("/stub")
+    async def stub():
+        raise NotImplementedError("internal detail")
+
+    with TestClient(app, base_url="http://testserver", raise_server_exceptions=False) as client:
+        response = client.get("/stub")
+        assert response.status_code == 500
+        assert response.json() == {"detail": "Internal server error"}
+
+
+def make_token(client: TestClient, name: str = "cli") -> str:
+    return client.post("/tokens", json={"name": name}, headers=ORIGIN).json()["token"]
+
+
+def test_tokens_are_listed_without_secrets(client):
+    dev_login(client)
+    token = make_token(client)
+    listed = client.get("/tokens").json()
+    assert [t["name"] for t in listed] == ["cli"]
+    assert set(listed[0]) == {"id", "name", "created_at", "last_used_at", "expires_at"}
+    assert token not in client.get("/tokens").text
+    assert listed[0]["last_used_at"] is None
+    client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert client.get("/tokens").json()[0]["last_used_at"] is not None
+
+
+def test_token_listing_needs_the_browser_session(client):
+    dev_login(client)
+    token = make_token(client)
+    client.cookies.clear()
+    assert client.get("/tokens", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_revoking_a_token_stops_it_working(client):
+    dev_login(client)
+    token = make_token(client)
+    token_id = client.get("/tokens").json()[0]["id"]
+    assert client.delete(f"/tokens/{token_id}", headers=ORIGIN).status_code == 204
+    assert client.get("/tokens").json() == []
+    assert client.get("/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    assert client.delete(f"/tokens/{token_id}", headers=ORIGIN).status_code == 404
+
+
+def test_a_token_belongs_to_one_user(client):
+    dev_login(client)
+    repo = client.app.state.repo
+    other = asyncio.run(repo.upsert_github_user(7, "mallory"))
+    asyncio.run(repo.create_api_token(other, "theirs", hash_token("hl_theirs")))
+    theirs = asyncio.run(repo.list_api_tokens(other))[0].id
+    assert client.delete(f"/tokens/{theirs}", headers=ORIGIN).status_code == 404
+    assert asyncio.run(repo.user_for_token(hash_token("hl_theirs"))) is not None
+
+
+def test_expired_tokens_are_rejected(client):
+    repo = client.app.state.repo
+    user_id = asyncio.run(repo.upsert_github_user(8, "late"))
+    past = datetime.now(UTC) - timedelta(seconds=1)
+    asyncio.run(repo.create_api_token(user_id, "old", hash_token("hl_old"), expires_at=past))
+    asyncio.run(repo.create_api_token(user_id, "new", hash_token("hl_new")))
+    assert client.get("/auth/me", headers={"Authorization": "Bearer hl_old"}).status_code == 401
+    assert client.get("/auth/me", headers={"Authorization": "Bearer hl_new"}).status_code == 200
+    new = asyncio.run(repo.list_api_tokens(user_id))[1]
+    assert timedelta(days=89) < new.expires_at - datetime.now(UTC) <= timedelta(days=90)
+
+
+def test_logout_everywhere_kills_every_browser_session(client):
+    dev_login(client)
+    second = TestClient(client.app, base_url="http://testserver")
+    second.post("/auth/dev-login", headers=ORIGIN)
+    assert second.get("/auth/me").status_code == 200
+    token = make_token(client)
+    assert client.post("/auth/logout-everywhere", headers=ORIGIN).status_code == 204
+    assert client.get("/auth/me").status_code == 401
+    assert second.get("/auth/me").status_code == 401
+    bearer = {"Authorization": f"Bearer {token}"}
+    assert client.get("/auth/me", headers=bearer).status_code == 200  # tokens are revoked singly
+    dev_login(client)  # a fresh login carries the new version
+    assert client.get("/auth/me").status_code == 200
+
+
+def test_logout_everywhere_needs_the_browser_session(client):
+    assert client.post("/auth/logout-everywhere", headers=ORIGIN).status_code == 401
+
+
+def test_starting_sessions_is_rate_limited_per_user():
+    app = create_app(make_settings(sessions_per_minute=2))
+    with TestClient(app, base_url="http://testserver") as client:
+        dev_login(client)
+        codes = [client.post("/sessions", json={}, headers=ORIGIN).status_code for _ in range(3)]
+        assert codes == [201, 201, 429]
+
+
+def test_too_many_open_sessions_is_a_429(client):
+    dev_login(client)
+    service = client.app.state.service
+    service.clock = lambda: datetime(2026, 1, 1, tzinfo=UTC)
+    codes = [client.post("/sessions", json={}, headers=ORIGIN).status_code for _ in range(21)]
+    assert codes[:20] == [201] * 20 and codes[20] == 429

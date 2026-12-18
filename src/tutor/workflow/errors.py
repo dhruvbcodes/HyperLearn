@@ -37,9 +37,24 @@ class Unauthorized(TutorError):
     message = "Authentication required"
 
 
+class TokenNotFound(TutorError):
+    status_code = 404
+    message = "Token not found"
+
+
 class RateLimited(TutorError):
     status_code = 429
     message = "Too many answers, try again in a minute"
+
+
+class TooManyOpenSessions(TutorError):
+    status_code = 429
+    message = "Too many open sessions. Finish or answer one first."
+
+
+class LlmBudgetExhausted(TutorError):
+    status_code = 503
+    message = "The daily AI budget is used up. Try again tomorrow."
 
 
 class LoginUnavailable(TutorError):

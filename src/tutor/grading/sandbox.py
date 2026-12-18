@@ -12,7 +12,9 @@ import time
 
 MAX_QUERY_CHARS = 5_000
 MAX_ROWS = 500
-MAX_VALUE_BYTES = 100_000
+MAX_VALUE_BYTES = 10_000
+MAX_COLUMNS = 64
+MAX_RESULT_BYTES = 1_000_000  # serialised size of all rows; the parent caps stdout above this
 QUERY_SECONDS = 2.0
 CPU_SECONDS = 3
 MEMORY_BYTES = 512 * 1024 * 1024
@@ -66,6 +68,7 @@ def _build_database(setup_sql: str) -> sqlite3.Connection:
 
 def _restrict(db: sqlite3.Connection) -> None:
     db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)
+    db.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, MAX_COLUMNS)
     db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
     if hasattr(db, "enable_load_extension"):
         db.enable_load_extension(False)
@@ -80,14 +83,32 @@ def _run_restricted(db: sqlite3.Connection, query: str) -> dict:
         if cursor.description is None:
             return _result("rejected", "Only SELECT queries are allowed.")
         columns = [d[0] for d in cursor.description]
-        rows = cursor.fetchmany(MAX_ROWS + 1)
+        rows = _fetch_bounded(cursor)
     except sqlite3.ProgrammingError as exc:
         return _result("rejected", f"Only a single SELECT statement is allowed ({exc}).")
     except sqlite3.DatabaseError as exc:
         return _classify_error(exc)
-    if len(rows) > MAX_ROWS:
-        return _result("too_large", f"Result has more than {MAX_ROWS} rows.")
-    return _result("ok", columns=columns, rows=[[_json_safe(v) for v in row] for row in rows])
+    if rows is None:
+        return _result("too_large", "The result is too large.")
+    return _result("ok", columns=columns, rows=rows)
+
+
+def _fetch_bounded(cursor: sqlite3.Cursor) -> list[list] | None:
+    """Rows as JSON-safe lists, or None once the row count or serialised size is exceeded.
+
+    Size is tracked while fetching, so an oversized result is never fully built.
+    """
+    rows: list[list] = []
+    size = 0
+    while (row := cursor.fetchone()) is not None:
+        if len(rows) == MAX_ROWS:
+            return None
+        safe = [_json_safe(v) for v in row]
+        size += len(json.dumps(safe))
+        if size > MAX_RESULT_BYTES:
+            return None
+        rows.append(safe)
+    return rows
 
 
 def _classify_error(exc: sqlite3.Error) -> dict:

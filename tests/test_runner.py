@@ -44,3 +44,24 @@ async def test_slot_is_released_after_timeout():
 async def test_broken_setup_does_not_raise():
     outcome = await SandboxRunner(timeout_s=5, concurrency=1).run("NOT SQL", "SELECT 1")
     assert outcome.status is not RunStatus.OK
+
+
+async def test_huge_output_is_cut_off_quickly():
+    wide = ", ".join(f"printf('%.*c', 99000, 'x') AS c{i}" for i in range(20))
+    started = time.monotonic()
+    outcome = await SandboxRunner(timeout_s=5, concurrency=1).run(
+        MANY_ROWS, f"SELECT {wide} FROM t a, t b"
+    )
+    assert outcome.status is RunStatus.TOO_LARGE
+    assert time.monotonic() - started < 3
+
+
+async def test_parent_stops_reading_at_the_output_cap(monkeypatch):
+    from tutor.grading import runner as module
+
+    monkeypatch.setattr(module, "WORKER_COMMAND", (module.sys.executable, "-c", FLOOD))
+    outcome = await SandboxRunner(timeout_s=5, concurrency=1).run("", "SELECT 1")
+    assert outcome.status is RunStatus.TOO_LARGE
+
+
+FLOOD = "import sys\nwhile True: sys.stdout.write('x' * 1_000_000); sys.stdout.flush()"

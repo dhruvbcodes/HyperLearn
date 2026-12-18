@@ -15,7 +15,6 @@ from starlette.routing import Route
 from tutor.api.auth import default_http_client, dev_router
 from tutor.api.auth import router as auth_router
 from tutor.api.demo import build_demo_router
-from tutor.api.notes_routes import ExplainLimiter
 from tutor.api.notes_routes import router as notes_router
 from tutor.api.routes import router
 from tutor.api.security import (
@@ -30,6 +29,7 @@ from tutor.grading.router import GradingRouter
 from tutor.grading.rubric import RubricGrader
 from tutor.grading.runner import SandboxRunner
 from tutor.grading.service import SqlGrader
+from tutor.llm.budget import LlmBudget
 from tutor.llm.explain import groq_llm_factory
 from tutor.notes.repository import NotesRepository
 from tutor.questions.catalog import Catalog
@@ -53,7 +53,7 @@ SESSION_MAX_AGE_S = 7 * 24 * 3600
 
 def build_repository(settings: Settings) -> Repository:
     if settings.database_url:
-        return PostgresRepository(settings.database_url)
+        return PostgresRepository(settings.database_url, max_size=settings.db_pool_max)
     return InMemoryRepository()
 
 
@@ -126,7 +126,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.embedder = Model2VecEmbedder()
     key = settings.groq_api_key.get_secret_value() if settings.groq_api_key else None
     app.state.llm_factory = groq_llm_factory(key, settings.groq_model, settings.llm_timeout_s)
-    app.state.explain_limiter = ExplainLimiter(per_minute=10)
+    budget = LlmBudget(repo, settings.llm_daily_calls)
+    app.state.llm_budget = budget
     app.state.service = SessionService(
         store,
         repo,
@@ -134,7 +135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         GradingRouter(
             # Datasets are bundled; imported questions only reference them.
             SqlGrader(store.bundled, runner),
-            RubricGrader(lambda: app.state.llm_factory(), settings.llm_timeout_s + 5),
+            RubricGrader(lambda: app.state.llm_factory(), settings.llm_timeout_s + 5, budget),
         ),
         answers_per_minute=settings.answers_per_minute,
         source=build_question_source(settings, store),
@@ -164,10 +165,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def tutor_error(_: Request, exc: TutorError) -> JSONResponse:
         return JSONResponse({"detail": exc.message}, exc.status_code)
 
-    @app.exception_handler(NotImplementedError)
-    async def not_implemented(_: Request, exc: NotImplementedError) -> JSONResponse:
-        return JSONResponse({"detail": f"Not implemented yet. {exc}"}, 501)
-
     app.include_router(router)
     app.include_router(auth_router)
     app.include_router(notes_router)
@@ -178,7 +175,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(dev_router)
     app.mount("/static", StaticFiles(directory=UI_DIR / "static"), name="static")
     templates = Jinja2Templates(directory=UI_DIR / "templates")
-    app.include_router(build_demo_router(settings.fixtures_dir, templates))
+    app.include_router(build_demo_router(settings.fixtures_dir, templates, settings.demo_key))
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     async def index(request: Request):

@@ -7,9 +7,9 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg.rows import dict_row
 
 from tutor.config import PROJECT_ROOT, Settings
+from tutor.storage import locks
 
 MIGRATIONS_DIR = PROJECT_ROOT / "migrations"
-LOCK_ID = 727_001  # arbitrary constant shared by every migrator
 
 CREATE_TRACKING = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -26,11 +26,13 @@ def setup_checkpoints(url: str) -> None:
     a session-level lock keeps two migrators from racing instead.
     """
     with psycopg.connect(url, autocommit=True, row_factory=dict_row) as conn:
-        conn.execute("SELECT pg_advisory_lock(%s)", (LOCK_ID + 1,))
+        conn.execute("SELECT pg_advisory_lock(%s, %s)", (locks.CHECKPOINT_SETUP, locks.GLOBAL_KEY))
         try:
             PostgresSaver(conn).setup()
         finally:
-            conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_ID + 1,))
+            conn.execute(
+                "SELECT pg_advisory_unlock(%s, %s)", (locks.CHECKPOINT_SETUP, locks.GLOBAL_KEY)
+            )
 
 
 def apply_migrations(url: str, directory: Path = MIGRATIONS_DIR) -> list[str]:
@@ -39,7 +41,9 @@ def apply_migrations(url: str, directory: Path = MIGRATIONS_DIR) -> list[str]:
     with psycopg.connect(url, autocommit=True) as conn:
         for path in sorted(directory.glob("*.sql")):
             with conn.transaction():  # one transaction per file; the lock drops at its end
-                conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
+                conn.execute(
+                    "SELECT pg_advisory_xact_lock(%s, %s)", (locks.MIGRATIONS, locks.GLOBAL_KEY)
+                )
                 conn.execute(CREATE_TRACKING)
                 done = conn.execute(
                     "SELECT 1 FROM schema_migrations WHERE name = %s", (path.name,)

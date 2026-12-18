@@ -6,10 +6,10 @@ let session = null;
 // An event ID is reused until the server answers, so a retry cannot count twice.
 const pending = new Map();
 
-async function api(path, body) {
+async function api(path, body, method = body ? "POST" : "GET") {
   const options = body
-    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-    : undefined;
+    ? { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { method };
   const response = await fetch(path, options);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -122,7 +122,9 @@ onClick("explain", async () => {
   try {
     showExplanation(await api("/explain", { session_id: session.id }));
   } catch (error) {
-    if (error.status === 503) throw new Error("Sync notes to enable");
+    if (error.status === 503 && /notes/i.test(error.message)) {
+      throw new Error("Sync notes to enable");
+    }
     throw error;
   }
 });
@@ -141,15 +143,44 @@ async function enter() {
   try {
     showAuth((await api("/auth/me")).login);
     restoreSession();
+    loadTokens().catch(() => {});
   } catch {
     showAuth(null);
   }
+}
+
+// One row per token: name, expiry and a Revoke button. The secret itself is never listed.
+function tokenRow(token) {
+  const row = document.createElement("li");
+  const expires = new Date(token.expires_at).toLocaleDateString();
+  row.append(Object.assign(document.createElement("span"), {
+    textContent: `${token.name} (expires ${expires}) `,
+  }));
+  const revoke = Object.assign(document.createElement("button"), {
+    type: "button",
+    textContent: "Revoke",
+  });
+  revoke.addEventListener("click", async () => {
+    try {
+      await api(`/tokens/${token.id}`, undefined, "DELETE");
+      await loadTokens();
+    } catch (error) {
+      $("message").textContent = error.message;
+    }
+  });
+  row.append(revoke);
+  return row;
+}
+
+async function loadTokens() {
+  $("token-list").replaceChildren(...(await api("/tokens")).map(tokenRow));
 }
 
 onClick("new-token", async () => {
   const result = await api("/tokens", { name: "tutor-sync" });
   $("token-value").textContent = result.token;
   $("token-help").hidden = false;
+  await loadTokens();
 });
 
 onClick("logout", async () => {

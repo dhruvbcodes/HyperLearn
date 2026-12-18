@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 
 from tutor.api.auth import CurrentUser
+from tutor.api.limits import enforce
 from tutor.api.schemas import (
     EventRequest,
     EventResponse,
@@ -35,12 +36,17 @@ Workflow = Annotated[TutorWorkflow, Depends(get_workflow)]
 
 
 async def to_response(service: SessionService, session: Session) -> SessionResponse:
+    """The question is shown at the version the session pinned, so the client's answers match.
+
+    A newer catalog version changes the grading content, not what the session accepts.
+    """
+    question = (await service.question(session.question_id)).public()
     return SessionResponse(
         id=session.id,
         status=session.status,
         hints_used=session.hints_used,
         next_action="done" if session.status is SessionStatus.COMPLETED else "answer_or_hint",
-        question=(await service.question(session.question_id)).public(),
+        question=question.model_copy(update={"version": session.question_version}),
     )
 
 
@@ -51,8 +57,13 @@ async def healthz() -> dict[str, str]:
 
 @router.post("/sessions", status_code=201)
 async def start_session(
-    body: StartSessionRequest, user: CurrentUser, service: Service, workflow: Workflow
+    request: Request,
+    body: StartSessionRequest,
+    user: CurrentUser,
+    service: Service,
+    workflow: Workflow,
 ) -> SessionResponse:
+    await enforce(request, user.id, "session", request.app.state.settings.sessions_per_minute)
     return await to_response(service, await workflow.start(user.id, body.skill))
 
 

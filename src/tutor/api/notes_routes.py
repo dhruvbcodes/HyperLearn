@@ -1,7 +1,5 @@
 """Notes sync, search, cited explanations and the Review.md export."""
 
-import time
-from collections import defaultdict, deque
 from dataclasses import asdict
 from typing import Annotated, Self
 from uuid import UUID
@@ -11,6 +9,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from tutor.api.auth import CurrentUser
+from tutor.api.limits import enforce
 from tutor.llm.explain import LLM, explain
 from tutor.notes.chunking import chunk_markdown
 from tutor.notes.errors import (
@@ -37,7 +36,6 @@ router = APIRouter()
 MAX_MANIFEST = 5000
 MAX_FILES_PER_REQUEST = 200
 EMBED_BATCH = 64
-EXPLAIN_PER_MINUTE = 10
 EXPLAIN_HITS = 5
 
 
@@ -152,6 +150,7 @@ async def sync_plan(
     name: str, body: Manifest, user: CurrentUser, notes: Notes
 ) -> dict[str, list[str]]:
     vault_name(name)
+    await notes.purge_stale_blobs(user.id)  # before the plan, so a purged upload is re-requested
     missing = await notes.missing_blobs(user.id, set(body.manifest.values()))
     return {"needed": sorted(p for p, h in body.manifest.items() if h in missing)}
 
@@ -161,9 +160,11 @@ async def sync_files(
     name: str, body: FilesRequest, request: Request, user: CurrentUser, notes: Notes
 ) -> dict[str, list[str]]:
     vault_name(name)
+    await enforce(request, user.id, "sync", request.app.state.settings.sync_per_minute)
     embedder: Embedder = request.app.state.embedder
     # The server hashes the content itself; a client-sent hash is never trusted.
     unique = {content_hash(f.content): f.content for f in body.files}
+    sizes = {h: len(text.encode("utf-8")) for h, text in unique.items()}
     chunked = {h: chunk_markdown(text) for h, text in unique.items()}
     flat = [(h, c) for h, chunks in chunked.items() for c in chunks]
     vectors: list[list[float]] = []
@@ -172,7 +173,8 @@ async def sync_files(
         vectors += await embedder.embed(batch)
     cursor = 0
     for blob_hash, chunks in chunked.items():
-        await notes.store_blob(user.id, blob_hash, chunks, vectors[cursor : cursor + len(chunks)])
+        vectors_of_blob = vectors[cursor : cursor + len(chunks)]
+        await notes.store_blob(user.id, blob_hash, chunks, vectors_of_blob, sizes[blob_hash])
         cursor += len(chunks)
     return {"stored": sorted(chunked)}
 
@@ -198,23 +200,6 @@ async def search(body: SearchRequest, request: Request, user: CurrentUser, notes
     return {"hits": [asdict(h) for h in hits]}
 
 
-class ExplainLimiter:
-    """Per-user sliding window. The LLM key is shared, so one learner must not drain it."""
-
-    def __init__(self, per_minute: int) -> None:
-        self._per_minute = per_minute
-        self._calls: dict[int, deque[float]] = defaultdict(deque)
-
-    def check(self, user_id: int) -> None:
-        now = time.monotonic()
-        calls = self._calls[user_id]
-        while calls and now - calls[0] > 60:
-            calls.popleft()
-        if len(calls) >= self._per_minute:
-            raise ExplainRateLimited
-        calls.append(now)
-
-
 @router.post("/explain")
 async def explain_route(
     body: ExplainRequest, request: Request, user: CurrentUser, notes: Notes, service: Service
@@ -235,7 +220,9 @@ async def explain_route(
             "citations": citations,
             "note": "LLM not configured",
         }
-    request.app.state.explain_limiter.check(user.id)
+    settings = request.app.state.settings
+    await enforce(request, user.id, "explain", settings.explain_per_minute, ExplainRateLimited())
+    await request.app.state.llm_budget.spend()
     hits = await find_hits(request, notes, user.id, vault_id, query, k=EXPLAIN_HITS)
     result = await explain(query, hits, llm)
     return {

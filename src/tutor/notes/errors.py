@@ -21,6 +21,11 @@ class SyncIncomplete(TutorError):
     message = "Some notes were not uploaded; nothing was changed. Run the sync again."
 
 
+class QuotaExceeded(TutorError):
+    status_code = 413
+    message = "Storage limit reached"
+
+
 class ExplainRateLimited(TutorError):
     status_code = 429
     message = "Too many explanations, try again in a minute"

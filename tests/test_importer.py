@@ -190,13 +190,33 @@ def test_main_prints_counts(monkeypatch, db_url, capsys):
     assert printed == {"inserted": 4, "updated": 0, "unchanged": 0, "rejected": 0}
 
 
+@pytest.mark.parametrize("via", ["flag", "env"])
+def test_demo_key_reaches_the_scraper(monkeypatch, db_url, via):
+    seen = []
+
+    async def scrape(url, demo_key=None):
+        seen.append(demo_key)
+        return imported()
+
+    monkeypatch.setattr(importer, "scrape", scrape)
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.delenv("IMPORT_DEMO_KEY", raising=False)
+    args = ["--source", SOURCE_URL]
+    if via == "flag":
+        args += ["--demo-key", "k1"]
+    else:
+        monkeypatch.setenv("IMPORT_DEMO_KEY", "k1")
+    assert importer.main(args) == 0
+    assert seen == ["k1"]
+
+
 # --- the app side ---
 
 
 @pytest.fixture
 async def repo(db_url):
     with psycopg.connect(db_url, autocommit=True) as conn:
-        conn.execute("TRUNCATE users RESTART IDENTITY CASCADE")
+        conn.execute("TRUNCATE users, rate_limits RESTART IDENTITY CASCADE")
     repository = PostgresRepository(db_url)
     await repository.open()
     yield repository
