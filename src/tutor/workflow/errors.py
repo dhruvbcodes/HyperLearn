@@ -50,3 +50,9 @@ class LoginUnavailable(TutorError):
 class LoginFailed(TutorError):
     status_code = 400
     message = "Login failed"
+
+
+def error_by_name(name: str, message: str) -> TutorError:
+    """Rebuild an error that was stored in graph state."""
+    known = {cls.__name__: cls for cls in TutorError.__subclasses__()}
+    return known.get(name, TutorError)(message)

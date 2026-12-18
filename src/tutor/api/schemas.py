@@ -34,12 +34,15 @@ class SessionResponse(BaseModel):
     id: UUID
     status: str
     hints_used: int
+    next_action: Literal["answer_or_hint", "done"]
     question: PublicQuestion
 
 
 class EventResponse(BaseModel):
     session: SessionResponse
     hint: str | None = None
+    hint_level: int | None = None
+    hints_total: int | None = None
     correct: bool | None = None
     feedback: str | None = None
 

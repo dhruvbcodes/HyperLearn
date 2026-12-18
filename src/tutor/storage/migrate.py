@@ -3,6 +3,8 @@
 from pathlib import Path
 
 import psycopg
+from langgraph.checkpoint.postgres import PostgresSaver
+from psycopg.rows import dict_row
 
 from tutor.config import PROJECT_ROOT, Settings
 
@@ -17,8 +19,22 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 """
 
 
+def setup_checkpoints(url: str) -> None:
+    """Create or upgrade LangGraph's checkpoint tables.
+
+    Its setup uses CREATE INDEX CONCURRENTLY, so it cannot run inside a transaction;
+    a session-level lock keeps two migrators from racing instead.
+    """
+    with psycopg.connect(url, autocommit=True, row_factory=dict_row) as conn:
+        conn.execute("SELECT pg_advisory_lock(%s)", (LOCK_ID + 1,))
+        try:
+            PostgresSaver(conn).setup()
+        finally:
+            conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_ID + 1,))
+
+
 def apply_migrations(url: str, directory: Path = MIGRATIONS_DIR) -> list[str]:
-    """Return the names applied by this call."""
+    """Return the SQL files applied by this call. Checkpoint tables are set up after them."""
     applied: list[str] = []
     with psycopg.connect(url, autocommit=True) as conn:
         for path in sorted(directory.glob("*.sql")):
@@ -33,6 +49,7 @@ def apply_migrations(url: str, directory: Path = MIGRATIONS_DIR) -> list[str]:
                 conn.execute(path.read_text(encoding="utf-8"))
                 conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (path.name,))
                 applied.append(path.name)
+    setup_checkpoints(url)
     return applied
 
 

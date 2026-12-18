@@ -29,6 +29,8 @@ class Grader(Protocol):
 class HintResult:
     session: Session
     hint: str
+    level: int  # 1-based: 1 is the gentlest nudge
+    total: int
 
 
 def utc_now() -> datetime:
@@ -88,7 +90,7 @@ class SessionService:
         fresh = [q for q in questions if q.id not in last_attempt]
         return fresh[0] if fresh else min(questions, key=lambda q: last_attempt[q.id])
 
-    def _check_question(self, session: Session, question_id: str, question_version: int) -> None:
+    def check_question(self, session: Session, question_id: str, question_version: int) -> None:
         if (session.question_id, session.question_version) != (question_id, question_version):
             raise StaleQuestion
 
@@ -108,18 +110,19 @@ class SessionService:
             session = tx.session
             question = self.catalog.get(session.question_id)
             if event_id in session.hint_event_ids:
-                return HintResult(session, self._hint_text(question, session, event_id))
-            self._check_question(session, question_id, question_version)
+                return self._hint_result(question, session, event_id)
+            self.check_question(session, question_id, question_version)
             if session.status is SessionStatus.COMPLETED:
                 raise SessionClosed
             session = replace(session, hint_event_ids=(*session.hint_event_ids, event_id))
             await tx.save_session(session)
-            return HintResult(session, self._hint_text(question, session, event_id))
+            return self._hint_result(question, session, event_id)
 
     @staticmethod
-    def _hint_text(question: Question, session: Session, event_id: UUID) -> str:
-        position = session.hint_event_ids.index(event_id)
-        return question.hints[min(position, len(question.hints) - 1)]
+    def _hint_result(question: Question, session: Session, event_id: UUID) -> HintResult:
+        total = len(question.hints)
+        level = min(session.hint_event_ids.index(event_id), total - 1)
+        return HintResult(session, question.hints[level], level + 1, total)
 
     async def submit_answer(
         self,
@@ -146,7 +149,7 @@ class SessionService:
                 if stored.session_id != session_id:
                     raise EventConflict
                 return stored
-            self._check_question(session, question_id, question_version)
+            self.check_question(session, question_id, question_version)
             if session.status is SessionStatus.COMPLETED:
                 raise SessionClosed
             await self._check_rate(tx)
