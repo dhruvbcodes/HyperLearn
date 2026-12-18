@@ -1,0 +1,7 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.5; }
+main { max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+section { margin-block: 1.5rem; }
+label { display: block; font-weight: 600; }
+textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; margin-bottom: 0.5rem; }
+button, select { font: inherit; padding: 0.35rem 0.9rem; }
+#prompt { white-space: pre-wrap; }

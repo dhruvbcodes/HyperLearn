@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>HyperLearn</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>HyperLearn</h1>
+      <section>
+        <label for="skill">Skill</label>
+        <select id="skill">
+          <option value="">Suggested</option>
+          {% for skill in skills %}<option value="{{ skill }}">{{ skill }}</option>{% endfor %}
+        </select>
+        <button id="start" type="button">Start session</button>
+      </section>
+      <section id="session" hidden>
+        <p id="prompt"></p>
+        <label for="sql">Your query</label>
+        <textarea id="sql" rows="10" maxlength="5000" spellcheck="false"></textarea>
+        <button id="hint" type="button">Hint</button>
+        <button id="submit" type="button">Submit</button>
+        <p id="hint-text"></p>
+      </section>
+      <p id="message" role="status"></p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,32 @@
+class TutorError(Exception):
+    status_code = 400
+    message = "Request could not be completed"
+
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(message or self.message)
+        self.message = message or self.message
+
+
+class SessionNotFound(TutorError):
+    status_code = 404
+    message = "Session not found"
+
+
+class UnknownSkill(TutorError):
+    status_code = 404
+    message = "Unknown skill"
+
+
+class StaleQuestion(TutorError):
+    status_code = 409
+    message = "The event refers to a different question or version"
+
+
+class SessionClosed(TutorError):
+    status_code = 409
+    message = "Session is already completed"
+
+
+class EventConflict(TutorError):
+    status_code = 409
+    message = "Event ID was already used for something else"
