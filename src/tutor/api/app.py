@@ -13,6 +13,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from tutor.api.auth import default_http_client, dev_router
 from tutor.api.auth import router as auth_router
+from tutor.api.notes_routes import ExplainLimiter
+from tutor.api.notes_routes import router as notes_router
 from tutor.api.routes import router
 from tutor.api.security import (
     SESSION_COOKIE,
@@ -24,11 +26,16 @@ from tutor.api.security import (
 from tutor.config import Settings
 from tutor.grading.runner import SandboxRunner
 from tutor.grading.service import SqlGrader
+from tutor.llm.explain import groq_llm_factory
+from tutor.notes.repository import NotesRepository
 from tutor.questions.catalog import Catalog
+from tutor.retrieval.embeddings import Model2VecEmbedder
 from tutor.storage.base import Repository
 from tutor.storage.memory import InMemoryRepository
 from tutor.storage.postgres import PostgresRepository
+from tutor.workflow.checkpoint import Checkpointers, MemoryCheckpointers, PostgresCheckpointers
 from tutor.workflow.errors import TutorError
+from tutor.workflow.runner import TutorWorkflow
 from tutor.workflow.sessions import SessionService
 
 UI_DIR = Path(__file__).resolve().parents[1] / "ui"
@@ -39,6 +46,12 @@ def build_repository(settings: Settings) -> Repository:
     if settings.database_url:
         return PostgresRepository(settings.database_url)
     return InMemoryRepository()
+
+
+def build_checkpointers(settings: Settings) -> Checkpointers:
+    if settings.database_url:
+        return PostgresCheckpointers(settings.database_url)
+    return MemoryCheckpointers()
 
 
 def session_secret(settings: Settings) -> str:
@@ -54,12 +67,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     logging.basicConfig(level=logging.INFO)
     secret = session_secret(settings)
     repo = build_repository(settings)
+    checkpointers = build_checkpointers(settings)
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if isinstance(repo, PostgresRepository):
             await repo.open()
+        await app.state.workflow.open()
         yield
+        await app.state.workflow.close()
         if isinstance(repo, PostgresRepository):
             await repo.close()
 
@@ -78,15 +94,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.repo = repo
     app.state.http_client_factory = default_http_client
+    # Notes need Postgres (pgvector); tests replace the embedder and LLM factory.
+    app.state.notes = NotesRepository(repo) if isinstance(repo, PostgresRepository) else None
+    app.state.embedder = Model2VecEmbedder()
+    key = settings.groq_api_key.get_secret_value() if settings.groq_api_key else None
+    app.state.llm_factory = groq_llm_factory(key, settings.groq_model, settings.llm_timeout_s)
+    app.state.explain_limiter = ExplainLimiter(per_minute=10)
     app.state.service = SessionService(
         catalog,
         repo,
         SqlGrader(catalog, runner),
         answers_per_minute=settings.answers_per_minute,
     )
+    app.state.workflow = TutorWorkflow(app.state.service, checkpointers)
 
     # The last middleware added runs first (outermost).
-    app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_bytes)
+    app.add_middleware(
+        BodyLimitMiddleware,
+        max_bytes=settings.max_body_bytes,
+        overrides={"/vaults/": 4_500_000},  # note uploads; every other route keeps the small cap
+    )
     app.add_middleware(CsrfMiddleware)
     app.add_middleware(
         SessionMiddleware,
@@ -110,6 +137,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(router)
     app.include_router(auth_router)
+    app.include_router(notes_router)
     show_dev_login = settings.dev_login and settings.debug
     if show_dev_login:
         app.include_router(dev_router)

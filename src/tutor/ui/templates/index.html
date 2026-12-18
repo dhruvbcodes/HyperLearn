@@ -31,8 +31,15 @@
         <textarea id="sql" rows="10" maxlength="5000" spellcheck="false"></textarea>
         <button id="hint" type="button">Hint</button>
         <button id="submit" type="button">Submit</button>
+        <button id="explain" type="button">Explain with my notes</button>
         <p id="hint-text"></p>
+        <div id="explain-result" hidden>
+          <span id="explain-badge" class="badge" hidden>General explanation</span>
+          <p id="explain-answer"></p>
+          <ul id="explain-citations"></ul>
+        </div>
       </section>
+      <p><a id="review-link" href="/reviews/export.md" download="Review.md">Download Review.md</a></p>
       </div>
       <p id="message" role="status"></p>
     </main>

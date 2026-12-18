@@ -10,7 +10,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from fakes import Clock, FakeGrader, answer, hint
-from tutor.storage.migrate import apply_migrations
+from tutor.storage.migrate import MIGRATIONS_DIR, apply_migrations
 from tutor.storage.models import SessionStatus
 from tutor.storage.postgres import PostgresRepository
 from tutor.workflow.errors import (
@@ -31,7 +31,7 @@ def db_url():
     schema = f"hl_test_{uuid4().hex[:8]}"
     with psycopg.connect(BASE_URL, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
-        url = make_conninfo(BASE_URL, options=f"-c search_path={schema}")
+        url = make_conninfo(BASE_URL, options=f"-c search_path={schema},public")
         apply_migrations(url)
         yield url
         admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
@@ -161,4 +161,4 @@ def test_migrations_are_idempotent(db_url):
     assert apply_migrations(db_url) == []
     with psycopg.connect(db_url) as conn:
         count = conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0]
-    assert count == 1
+    assert count == len(list(MIGRATIONS_DIR.glob("*.sql")))

@@ -1,4 +1,5 @@
 import asyncio
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -55,3 +56,39 @@ def test_unknown_fields_rejected(client):
         "/sessions", json={"admin": True}, headers={"Authorization": f"Bearer {token}"}
     )
     assert response.status_code == 422
+
+
+def test_session_flow_through_the_workflow(client):
+    token = "hl_flow"  # noqa: S105
+    repo = client.app.state.repo
+    user_id = asyncio.run(repo.upsert_github_user(2, "flow"))
+    asyncio.run(repo.create_api_token(user_id, "t", hash_token(token)))
+    auth = {"Authorization": f"Bearer {token}"}
+
+    session = client.post("/sessions", json={"skill": "ties"}, headers=auth).json()
+    assert session["next_action"] == "answer_or_hint"
+    question = session["question"]
+    base = {"question_id": question["id"], "question_version": question["version"]}
+
+    hint = client.post(
+        f"/sessions/{session['id']}/events",
+        json={"event_id": str(uuid4()), "type": "hint", **base},
+        headers=auth,
+    ).json()
+    assert (hint["hint_level"], hint["hints_total"]) == (1, 2)
+
+    stale = client.post(
+        f"/sessions/{session['id']}/events",
+        json={"event_id": str(uuid4()), "type": "hint", **base | {"question_version": 99}},
+        headers=auth,
+    )
+    assert stale.status_code == 409
+
+    answer = client.post(
+        f"/sessions/{session['id']}/events",
+        json={"event_id": str(uuid4()), "type": "answer", "sql": "SELECT 1", **base},
+        headers=auth,
+    ).json()
+    assert answer["correct"] is False
+    assert answer["session"]["next_action"] == "done"
+    assert client.get(f"/sessions/{session['id']}", headers=auth).json()["next_action"] == "done"

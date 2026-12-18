@@ -7,6 +7,7 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "fastapi>=0.115",
     "httpx>=0.27",
+    "huggingface-hub>=2.8.0",
     "itsdangerous>=2.2",
     "jinja2>=3.1",
     "langchain-groq>=1.2.1",
@@ -22,6 +23,7 @@ dependencies = [
 
 [project.scripts]
 tutor-migrate = "tutor.storage.migrate:main"
+tutor-sync = "tutor.vault_cli:main"
 
 [dependency-groups]
 dev = [

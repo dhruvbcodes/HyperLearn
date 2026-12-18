@@ -47,15 +47,25 @@ class SecurityHeadersMiddleware:
 class BodyLimitMiddleware:
     """Counts actual bytes, so a missing or false Content-Length cannot bypass the limit."""
 
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(
+        self, app: ASGIApp, max_bytes: int, overrides: dict[str, int] | None = None
+    ) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.overrides = overrides or {}  # path prefix -> limit, for routes that take uploads
+
+    def limit_for(self, path: str) -> int:
+        for prefix, limit in self.overrides.items():
+            if path.startswith(prefix):
+                return limit
+        return self.max_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        limit = self.limit_for(scope["path"])
         body = bytearray()
         more_body = True
         while more_body:
@@ -63,7 +73,7 @@ class BodyLimitMiddleware:
             if message["type"] == "http.disconnect":
                 return
             body.extend(message.get("body", b""))
-            if len(body) > self.max_bytes:
+            if len(body) > limit:
                 await PlainTextResponse("Request body too large", 413)(scope, receive, send)
                 return
             more_body = message.get("more_body", False)

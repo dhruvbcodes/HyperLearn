@@ -5,3 +5,5 @@ label { display: block; font-weight: 600; }
 textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; margin-bottom: 0.5rem; }
 button, select { font: inherit; padding: 0.35rem 0.9rem; }
 #prompt { white-space: pre-wrap; }
+.badge { display: inline-block; padding: 0 0.5rem; border: 1px solid currentColor; border-radius: 0.75rem; font-size: 0.85rem; }
+#explain-answer { white-space: pre-wrap; }

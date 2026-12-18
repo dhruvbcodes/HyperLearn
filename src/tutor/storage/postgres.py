@@ -1,7 +1,7 @@
 """Postgres repository. All values go through query parameters, never string formatting."""
 
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -146,6 +146,10 @@ class PostgresRepository:
         await self.open()  # also covers hosts that skip the ASGI lifespan
         async with self._pool.connection() as conn:
             yield conn
+
+    def connection(self) -> AbstractAsyncContextManager[Conn]:
+        """Public accessor for sibling repositories: one pooled connection, one transaction."""
+        return self._conn()
 
     async def save_session(self, user_id: int, session: Session) -> None:
         async with self._conn() as conn:

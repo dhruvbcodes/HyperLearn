@@ -65,7 +65,7 @@ function onClick(id, action) {
     } catch (error) {
       $("message").textContent = error.message;
     } finally {
-      $(id).disabled = id !== "start" && session?.status === "completed";
+      $(id).disabled = ["hint", "submit"].includes(id) && session?.status === "completed";
     }
   });
 }
@@ -74,9 +74,34 @@ onClick("start", async () => {
   render(await api("/sessions", { skill: $("skill").value || null }));
   $("sql").value = "";
   $("hint-text").textContent = "";
+  $("explain-result").hidden = true;
 });
 onClick("hint", () => sendEvent("hint"));
 onClick("submit", () => sendEvent("answer"));
+
+function showExplanation(result) {
+  $("explain-result").hidden = false;
+  $("explain-badge").hidden = result.grounded;
+  $("explain-answer").textContent = result.answer ?? "";
+  const list = $("explain-citations");
+  list.replaceChildren();
+  for (const cite of result.citations) {
+    const item = document.createElement("li");
+    item.textContent = cite.heading ? `${cite.path} \u203a ${cite.heading}` : cite.path;
+    list.append(item);
+  }
+  if (result.note) $("message").textContent = `${result.note}. Showing matching notes.`;
+}
+
+onClick("explain", async () => {
+  $("explain-result").hidden = true;
+  try {
+    showExplanation(await api("/explain", { session_id: session.id }));
+  } catch (error) {
+    if (error.status === 503) throw new Error("Sync notes to enable");
+    throw error;
+  }
+});
 
 function restoreSession() {
   const saved = localStorage.getItem(SESSION_KEY);

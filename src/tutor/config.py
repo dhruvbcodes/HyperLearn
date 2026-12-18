@@ -27,6 +27,13 @@ class Settings(BaseSettings):
         None, validation_alias=AliasChoices("TUTOR_DATABASE_URL_UNPOOLED", "DATABASE_URL_UNPOOLED")
     )
 
+    # LLM (hints, explanations). Without a key, explain returns the retrieved notes only.
+    groq_api_key: SecretStr | None = Field(
+        None, validation_alias=AliasChoices("TUTOR_GROQ_API_KEY", "GROQ_API_KEY")
+    )
+    groq_model: str = "llama-3.3-70b-versatile"
+    llm_timeout_s: float = Field(20.0, gt=0, le=60)
+
     # Auth.
     secret_key: SecretStr | None = None
     github_client_id: str | None = None
