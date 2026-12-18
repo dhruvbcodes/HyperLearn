@@ -1,10 +1,10 @@
 from datetime import datetime
-from typing import Literal, Self
+from typing import Any, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from tutor.grading.sandbox import MAX_QUERY_CHARS
+from tutor.grading.rubric import MAX_ANSWER_CHARS
 from tutor.questions.catalog import PublicQuestion
 
 
@@ -21,13 +21,20 @@ class EventRequest(StrictModel):
     type: Literal["hint", "answer"]
     question_id: str = Field(max_length=100)
     question_version: int = Field(ge=1)
-    sql: str | None = Field(None, min_length=1, max_length=MAX_QUERY_CHARS)
+    answer: str | None = Field(None, min_length=1, max_length=MAX_ANSWER_CHARS)
+    sql: str | None = Field(None, min_length=1, max_length=MAX_ANSWER_CHARS)  # alias of answer
 
     @model_validator(mode="after")
-    def sql_matches_type(self) -> Self:
-        if (self.type == "answer") != (self.sql is not None):
-            raise ValueError("sql is required for answers and forbidden for hints")
+    def answer_matches_type(self) -> Self:
+        if self.answer is not None and self.sql is not None:
+            raise ValueError("give answer or sql, not both")
+        if (self.type == "answer") != (self.text is not None):
+            raise ValueError("answer is required for answers and forbidden for hints")
         return self
+
+    @property
+    def text(self) -> str | None:
+        return self.answer if self.answer is not None else self.sql
 
 
 class SessionResponse(BaseModel):
@@ -45,6 +52,7 @@ class EventResponse(BaseModel):
     hints_total: int | None = None
     correct: bool | None = None
     feedback: str | None = None
+    details: dict[str, Any] | None = None
 
 
 class ReviewResponse(BaseModel):

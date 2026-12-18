@@ -24,3 +24,4 @@ class RunOutcome:
 class Verdict:
     correct: bool
     feedback: str
+    details: dict[str, Any] | None = None  # per-criterion ratings for rubric grading

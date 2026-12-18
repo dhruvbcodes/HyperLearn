@@ -24,6 +24,8 @@ from tutor.api.security import (
     SecurityHeadersMiddleware,
 )
 from tutor.config import Settings
+from tutor.grading.router import GradingRouter
+from tutor.grading.rubric import RubricGrader
 from tutor.grading.runner import SandboxRunner
 from tutor.grading.service import SqlGrader
 from tutor.llm.explain import groq_llm_factory
@@ -103,7 +105,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.service = SessionService(
         catalog,
         repo,
-        SqlGrader(catalog, runner),
+        # Looked up per call so a replaced app.state.llm_factory is honoured.
+        GradingRouter(
+            SqlGrader(catalog, runner),
+            RubricGrader(lambda: app.state.llm_factory(), settings.llm_timeout_s + 5),
+        ),
         answers_per_minute=settings.answers_per_minute,
     )
     app.state.workflow = TutorWorkflow(app.state.service, checkpointers)
@@ -146,7 +152,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     async def index(request: Request):
-        context = {"skills": catalog.skills(), "dev_login": show_dev_login}
+        context = {"topics": catalog.skills_by_topic(), "dev_login": show_dev_login}
         return templates.TemplateResponse(request, "index.html", context)
 
     return app

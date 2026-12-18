@@ -9,6 +9,7 @@ from uuid import UUID
 import psycopg
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from tutor.progress.scheduler import Review
@@ -23,7 +24,7 @@ Conn = AsyncConnection[Row]
 SESSION_COLUMNS = "id, skill, question_id, question_version, status, hint_event_ids, created_at"
 ATTEMPT_COLUMNS = (
     "event_id, session_id, question_id, question_version, skill, correct, feedback, "
-    "hints_used, created_at"
+    "hints_used, created_at, details"
 )
 
 
@@ -96,8 +97,8 @@ class PgSessionTx:
         try:
             await self._conn.execute(
                 "INSERT INTO attempts (event_id, session_id, user_id, question_id, "
-                "question_version, skill, correct, feedback, hints_used, created_at) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                "question_version, skill, correct, feedback, hints_used, created_at, details) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
                     attempt.event_id,
                     attempt.session_id,
@@ -109,6 +110,7 @@ class PgSessionTx:
                     attempt.feedback,
                     attempt.hints_used,
                     attempt.created_at,
+                    Jsonb(attempt.details) if attempt.details is not None else None,
                 ),
             )
         except psycopg.errors.UniqueViolation as exc:

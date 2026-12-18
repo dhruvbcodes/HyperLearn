@@ -52,6 +52,11 @@ class LoginFailed(TutorError):
     message = "Login failed"
 
 
+class GradingUnavailable(TutorError):
+    status_code = 503
+    message = "Answer grading is unavailable right now. Nothing was recorded; try again later."
+
+
 def error_by_name(name: str, message: str) -> TutorError:
     """Rebuild an error that was stored in graph state."""
     known = {cls.__name__: cls for cls in TutorError.__subclasses__()}

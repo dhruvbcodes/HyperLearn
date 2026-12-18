@@ -119,11 +119,11 @@ def count(db_url, table):
 
 def test_sync_then_search_finds_the_right_note(alice, vault):
     counts = sync(alice, vault)
-    assert counts == {"added": 5, "updated": 0, "deleted": 0, "unchanged": 0}
+    assert counts == {"added": 6, "updated": 0, "deleted": 0, "unchanged": 0}
     hits = search(alice, "gaps after ties")
     assert hits[0]["path"] == "ranking-and-ties.md"
     assert "gap" in hits[0]["excerpt"] and len(hits[0]["excerpt"]) <= 600
-    assert alice.get("/vaults").json() == [{"name": "demo", "notes": 5}]
+    assert alice.get("/vaults").json() == [{"name": "demo", "notes": 6}]
 
 
 @pytest.mark.parametrize("mode", ["keyword", "dense", "hybrid"])
@@ -135,7 +135,7 @@ def test_every_search_mode_works(alice, vault, mode):
 def test_resync_is_a_noop_and_uploads_nothing(alice, vault):
     sync(alice, vault)
     counts = sync(alice, vault)
-    assert counts == {"added": 0, "updated": 0, "deleted": 0, "unchanged": 5}
+    assert counts == {"added": 0, "updated": 0, "deleted": 0, "unchanged": 6}
 
 
 def test_edit_changes_the_excerpt(alice, vault):
@@ -143,7 +143,7 @@ def test_edit_changes_the_excerpt(alice, vault):
     note = vault / "ranking-and-ties.md"
     note.write_text(note.read_text().replace("Rank 2 never appears", "Rank 2 is simply absent"))
     counts = sync(alice, vault)
-    assert counts["updated"] == 1 and counts["unchanged"] == 4
+    assert counts["updated"] == 1 and counts["unchanged"] == 5
     excerpt = search(alice, "gaps after ties")[0]["excerpt"]
     assert "simply absent" in excerpt and "never appears" not in excerpt
 
@@ -163,7 +163,7 @@ def test_failed_commit_keeps_previous_index(alice, vault, db_url):
     manifest = {"ranking-and-ties.md": "0" * 64, "ghost.md": "f" * 64}
     response = alice.post("/vaults/demo/sync/commit", json={"manifest": manifest})
     assert response.status_code == 409
-    assert alice.get("/vaults").json() == [{"name": "demo", "notes": 5}]
+    assert alice.get("/vaults").json() == [{"name": "demo", "notes": 6}]
     assert search(alice, "gaps after ties")[0]["path"] == "ranking-and-ties.md"
 
 
@@ -191,7 +191,7 @@ def test_users_are_isolated(alice, bob):
 def test_same_content_for_two_users_is_stored_per_user(alice, bob, vault, db_url):
     sync(alice, vault)
     sync(bob, vault)
-    assert count(db_url, "note_blobs") == 10
+    assert count(db_url, "note_blobs") == 12
     (vault / "lag-lead.md").unlink()
     sync(alice, vault)
     assert any(h["path"] == "lag-lead.md" for h in search(bob, "LAG LEAD previous row"))

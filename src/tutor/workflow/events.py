@@ -16,7 +16,7 @@ class Event:
     type: EventType
     question_id: str
     question_version: int
-    sql: str | None = None
+    answer: str | None = None  # SQL text or free-text answer, passed through unchanged
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-safe form, the only shape that is stored in graph state."""
@@ -24,6 +24,9 @@ class Event:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Event":
+        data = {
+            ("answer" if key == "sql" else key): value for key, value in data.items()
+        }  # pre-rename checkpoints
         return cls(**(data | {"event_id": UUID(data["event_id"])}))
 
 
@@ -35,6 +38,7 @@ class EventOutcome:
     hints_total: int | None = None
     correct: bool | None = None
     feedback: str | None = None
+    details: dict[str, Any] | None = None
 
 
 async def run_event(
@@ -54,14 +58,15 @@ async def run_event(
             "hint_level": shown.level,
             "hints_total": shown.total,
         }
-    attempt = await service.submit_answer(*ids, event.sql or "")
+    attempt = await service.submit_answer(*ids, event.answer or "")
     return {
         "event_id": str(event.event_id),
         "correct": attempt.correct,
         "feedback": attempt.feedback,
+        "details": attempt.details,
     }
 
 
 def outcome_from(session: Session, result: dict[str, Any]) -> EventOutcome:
-    fields = ("hint", "hint_level", "hints_total", "correct", "feedback")
+    fields = ("hint", "hint_level", "hints_total", "correct", "feedback", "details")
     return EventOutcome(session, **{name: result.get(name) for name in fields})

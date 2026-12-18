@@ -24,6 +24,7 @@ def test_scan_sample_vault_excludes_hidden_and_attachments():
         "frames-running-totals.md",
         "lag-lead.md",
         "partition-by.md",
+        "rag-basics.md",
         "ranking-and-ties.md",
         "study-plan.md",
     ]
@@ -129,10 +130,10 @@ def test_push_uploads_only_needed_files():
     server = FakeServer(have={known})
     lines: list[str] = []
     vault_cli.push(scan, "my vault", server.client(), out=lines.append)
-    assert "lag-lead.md" not in server.uploaded and len(server.uploaded) == 4
+    assert "lag-lead.md" not in server.uploaded and len(server.uploaded) == 5
     assert [path for _, path in server.requests][0] == "/vaults/my vault/sync/plan"
     assert server.requests[-1][1].endswith("/commit")
-    assert lines[0].startswith("4 of 5")
+    assert lines[0].startswith("5 of 6")
 
 
 def test_batches_respect_size_limits(monkeypatch):

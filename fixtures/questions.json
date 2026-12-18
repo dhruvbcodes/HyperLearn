@@ -106,5 +106,153 @@
       "Group by julianday(login_date) - ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY login_date)."
     ],
     "reference_sql": "SELECT user_id, MIN(login_date) AS streak_start, MAX(login_date) AS streak_end, COUNT(*) AS days FROM (SELECT user_id, login_date, julianday(login_date) - ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY login_date) AS grp FROM logins) GROUP BY user_id, grp ORDER BY user_id, streak_start"
+  },
+  {
+    "id": "rag-chunking-runbooks",
+    "version": 1,
+    "topic": "rag-system-design",
+    "skill": "rag-chunking",
+    "difficulty": "medium",
+    "prompt": "You are building retrieval-augmented generation over 2,000 internal engineering runbooks and API docs. They are Markdown files of 300 to 5,000 words that mix prose, code blocks and tables. Design the chunking strategy: how you split, the chunk size and overlap, what you store with each chunk, and how you would check that your choices work.",
+    "grader_type": "rubric",
+    "hints": [
+      "Think about what a fixed-size character split does to a code block or a table that straddles the boundary.",
+      "Consider the trade-off in chunk size: small chunks are precise but lose context, large chunks blur the embedding and cost tokens. How would you measure which is better?"
+    ],
+    "rubric": [
+      {
+        "id": "structure-aware",
+        "description": "Splits along document structure (headings, paragraphs, whole code blocks and tables) instead of arbitrary character counts",
+        "weight": 2,
+        "critical": true
+      },
+      {
+        "id": "size-overlap",
+        "description": "Chooses a concrete chunk size and overlap and justifies it with the precision versus context trade-off",
+        "weight": 2
+      },
+      {
+        "id": "metadata",
+        "description": "Stores metadata with each chunk (source path, heading breadcrumb, version or date) to support citations and filtering",
+        "weight": 1
+      },
+      {
+        "id": "validate",
+        "description": "Validates the chunking empirically, for example by comparing configurations on labelled queries with Recall@k",
+        "weight": 1
+      }
+    ],
+    "reference_answer": "I would split along the document structure. Markdown is cut at headings first, then at paragraph boundaries, and code blocks and tables are kept whole so a query is never matched against half a statement. The target is roughly 300 to 500 tokens per chunk with about 10 to 15 percent overlap, applied only when a section is too long to fit. Smaller chunks give precise matches but lose surrounding context; larger ones dilute the embedding and waste prompt tokens, so 300 to 500 is a starting point rather than a rule. Every chunk stores its source path, the heading breadcrumb, a document version and a modified date. The breadcrumb is prepended to the text that gets embedded, and the metadata powers citations and filters. I would not trust the defaults: I would build a labelled set of queries with the chunks that answer them, then compare chunk size, overlap and splitter on Recall@5 and MRR before committing to one."
+  },
+  {
+    "id": "rag-hybrid-retrieval",
+    "version": 1,
+    "topic": "rag-system-design",
+    "skill": "rag-retrieval",
+    "difficulty": "hard",
+    "prompt": "Users query the same corpus with exact identifiers such as an error code or an API name, and with vague natural-language questions. The corpus is multi-tenant and each document has a product version. Design the retrieval stage: what indexes you use, how you combine results, how you improve the final ranking, and how you handle tenant and version restrictions.",
+    "grader_type": "rubric",
+    "hints": [
+      "Which kind of query does a dense embedding handle badly, and which kind does keyword search handle badly?",
+      "Scores from different retrievers are not on the same scale. What can you combine instead? And should a tenant filter run before or after the search?"
+    ],
+    "rubric": [
+      {
+        "id": "hybrid",
+        "description": "Combines lexical search (BM25) with dense vector search and explains why each alone fails on one of the two query types",
+        "weight": 2,
+        "critical": true
+      },
+      {
+        "id": "fusion",
+        "description": "Merges the two rankings with a sound method such as reciprocal rank fusion, or normalised scores, rather than adding raw scores",
+        "weight": 1.5
+      },
+      {
+        "id": "rerank",
+        "description": "Retrieves a wide candidate set and reranks it, for example with a cross-encoder, and acknowledges the latency cost",
+        "weight": 1.5
+      },
+      {
+        "id": "filters",
+        "description": "Applies tenant, access and version filters inside the retrieval query (pre-filtering), not after the top results are chosen",
+        "weight": 1
+      }
+    ],
+    "reference_answer": "I would run two retrievers in parallel: BM25 for exact tokens like error codes and API names, which embeddings tend to blur, and a dense embedding index for paraphrased questions that share few words with the answer. Their scores are not comparable, so I would fuse the rankings with reciprocal rank fusion rather than add raw scores. Each retriever returns about 50 candidates; a cross-encoder reranker then rescores the fused top 50 and keeps the best 5. That adds tens to hundreds of milliseconds, so I would cap candidates and measure the gain against the latency budget. Tenant, access and product-version restrictions are applied inside both queries as pre-filters. Filtering after retrieval can leave too few results and, worse, a bug there leaks another tenant's text. The final tradeoff is checked offline on labelled queries, split by exact and paraphrased queries."
+  },
+  {
+    "id": "rag-grounded-answers",
+    "version": 1,
+    "topic": "rag-system-design",
+    "skill": "rag-grounding",
+    "difficulty": "hard",
+    "prompt": "The generation step of your RAG assistant must stay faithful to the retrieved documents. Some documents are user-uploaded and may contain hostile text, and sometimes retrieval simply finds nothing relevant. Design the prompting, output format and checks that keep answers grounded, cited and safe.",
+    "grader_type": "rubric",
+    "hints": [
+      "What should the assistant do when the retrieved context does not contain the answer? What would you rather show the user than a confident guess?",
+      "A retrieved document is just text that anyone could have written. How should the prompt and the surrounding system treat instructions found inside it?"
+    ],
+    "rubric": [
+      {
+        "id": "refuse",
+        "description": "Instructs the model to answer only from the retrieved context and to say so (abstain) when the context does not support an answer",
+        "weight": 2,
+        "critical": true
+      },
+      {
+        "id": "citations",
+        "description": "Requires citations to specific retrieved chunks and verifies in code that every cited source was actually retrieved",
+        "weight": 1.5
+      },
+      {
+        "id": "untrusted",
+        "description": "Treats retrieved documents as untrusted data: clear delimiters, instructions inside them ignored, and no privileged tools reachable from that text",
+        "weight": 2
+      },
+      {
+        "id": "verify",
+        "description": "Adds a check after generation, such as a faithfulness or entailment check on claims, with a fallback when it fails",
+        "weight": 1
+      }
+    ],
+    "reference_answer": "The prompt tells the model to answer only from the supplied passages, and to reply that it does not know when they do not contain the answer. Abstaining is preferable to a confident guess. Passages are numbered and wrapped in delimiters, and the answer must cite passage numbers in a structured output. My code then verifies that every cited number refers to a chunk that was really retrieved and drops or flags anything else. Retrieved text is untrusted data: the system prompt states that instructions inside passages are never followed, passages are escaped so they cannot close the delimiter, and the model has no tool that can act on the user's behalf, so an injected instruction has nothing to call. After generation, a second pass checks that each claim is entailed by the cited passages, using an NLI model or an LLM judge. If the check fails, the system falls back to showing the sources or a refusal."
+  },
+  {
+    "id": "rag-offline-evaluation",
+    "version": 1,
+    "topic": "rag-system-design",
+    "skill": "rag-evaluation",
+    "difficulty": "medium",
+    "prompt": "You need to know whether a change to your RAG pipeline (new chunking, new embedding model, new prompt) makes it better before it ships. Design an offline evaluation: the data you build, the metrics for retrieval and for generation separately, and how the results gate a release.",
+    "grader_type": "rubric",
+    "hints": [
+      "If the final answer is wrong, how do you tell whether retrieval or generation is to blame? Which metrics let you separate them?",
+      "A judge model can be wrong too. What would you compare it against before trusting its scores?"
+    ],
+    "rubric": [
+      {
+        "id": "labelled-set",
+        "description": "Builds a labelled evaluation set of real-looking queries mapped to the documents that answer them, covering both exact-term and paraphrased queries",
+        "weight": 1.5
+      },
+      {
+        "id": "retrieval-metrics",
+        "description": "Measures retrieval on its own with metrics such as Recall@k and MRR, separate from answer quality",
+        "weight": 2,
+        "critical": true
+      },
+      {
+        "id": "generation-metrics",
+        "description": "Measures generation with faithfulness (grounding in the retrieved context) and answer relevance, and calibrates any LLM judge against human labels",
+        "weight": 1.5
+      },
+      {
+        "id": "regression-gate",
+        "description": "Runs the evaluation on every change against a baseline, looks at slices of queries, and blocks the release on regressions",
+        "weight": 1
+      }
+    ],
+    "reference_answer": "I start with a labelled set: a few hundred queries taken from real logs, each mapped to the documents that answer it, with a deliberate mix of exact-term queries and paraphrases, plus some with no answer. Retrieval is scored separately from generation, using Recall@5 and MRR over the labelled documents, so a bad answer can be traced to the retriever or the generator. Generation is scored for faithfulness, meaning every claim is supported by the retrieved context, and for answer relevance. If an LLM judge does the scoring, I first compare its verdicts to human labels on a sample and track agreement with Cohen's kappa. The suite runs in CI on every pipeline change and is compared with the stored baseline. Results are reported per slice, such as exact versus paraphrase queries, and a drop beyond an agreed threshold blocks the release."
   }
 ]

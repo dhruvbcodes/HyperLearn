@@ -2,12 +2,22 @@
 
 import json
 from pathlib import Path
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-class PublicQuestion(BaseModel):
-    """The only question fields that may leave the server."""
+class Criterion(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str
+    description: str
+    weight: float = Field(gt=0)
+    critical: bool = False
+
+
+class QuestionHead(BaseModel):
+    """Fields every view of a question shares."""
 
     id: str
     version: int
@@ -15,18 +25,47 @@ class PublicQuestion(BaseModel):
     skill: str
     difficulty: str
     prompt: str
+    grader_type: Literal["sql", "rubric"] = "sql"
 
 
-class Question(PublicQuestion):
+class PublicQuestion(QuestionHead):
+    """The only question fields that may leave the server."""
+
+    criteria: list[str] = Field(default_factory=list)  # what a rubric answer is assessed on
+
+
+class Question(QuestionHead):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    ordered: bool
-    datasets: tuple[str, ...]
     hints: tuple[str, ...]
-    reference_sql: str
+    # SQL questions
+    ordered: bool | None = None
+    datasets: tuple[str, ...] = ()
+    reference_sql: str | None = None
+    # Rubric questions
+    rubric: tuple[Criterion, ...] = ()
+    reference_answer: str | None = None
+
+    @model_validator(mode="after")
+    def fields_match_grader(self) -> Self:
+        if self.grader_type == "sql":
+            if self.ordered is None or not self.datasets or not self.reference_sql:
+                raise ValueError("sql questions need ordered, datasets and reference_sql")
+            if self.rubric or self.reference_answer:
+                raise ValueError("sql questions cannot have a rubric or reference_answer")
+            return self
+        if not self.rubric or not self.reference_answer:
+            raise ValueError("rubric questions need a rubric and a reference_answer")
+        if self.ordered is not None or self.datasets or self.reference_sql:
+            raise ValueError("rubric questions cannot have sql fields")
+        ids = [criterion.id for criterion in self.rubric]
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate criterion id")
+        return self
 
     def public(self) -> PublicQuestion:
-        return PublicQuestion(**self.model_dump(include=set(PublicQuestion.model_fields)))
+        head = self.model_dump(include=set(QuestionHead.model_fields))
+        return PublicQuestion(**head, criteria=[c.description for c in self.rubric])
 
 
 class Catalog:
@@ -38,6 +77,10 @@ class Catalog:
         if missing:
             raise ValueError(f"unknown datasets: {sorted(missing)}")
         self._datasets = datasets
+        topic_of: dict[str, str] = {}
+        for q in questions:
+            if topic_of.setdefault(q.skill, q.topic) != q.topic:
+                raise ValueError(f"skill {q.skill!r} appears in more than one topic")
 
     @classmethod
     def load(cls, fixtures_dir: Path) -> "Catalog":
@@ -56,6 +99,16 @@ class Catalog:
 
     def skills(self) -> list[str]:
         return list(dict.fromkeys(q.skill for q in self._questions.values()))
+
+    def topics(self) -> list[str]:
+        return list(dict.fromkeys(q.topic for q in self._questions.values()))
+
+    def skills_by_topic(self) -> dict[str, list[str]]:
+        grouped: dict[str, list[str]] = {topic: [] for topic in self.topics()}
+        for q in self._questions.values():
+            if q.skill not in grouped[q.topic]:
+                grouped[q.topic].append(q.skill)
+        return grouped
 
     def by_skill(self, skill: str) -> list[Question]:
         return [q for q in self._questions.values() if q.skill == skill]

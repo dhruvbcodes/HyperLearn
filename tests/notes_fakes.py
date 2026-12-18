@@ -28,7 +28,7 @@ class FakeLLM:
         self.out = out
         self.prompts: list[tuple[str, str]] = []
 
-    async def structured(self, system: str, user: str) -> ExplanationOut:
+    async def structured(self, system: str, user: str, schema: type = ExplanationOut):
         self.prompts.append((system, user))
         if isinstance(self.out, Exception):
             raise self.out

@@ -28,20 +28,22 @@ class SqlGrader:
         self.catalog = catalog
         self.runner = runner
 
-    async def grade(self, question: Question, sql: str) -> Verdict:
-        """Correct only if `sql` matches `question.reference_sql` on EVERY dataset.
+    async def grade(self, question: Question, answer: str) -> Verdict:
+        """Correct only if the SQL in `answer` matches `question.reference_sql` on EVERY dataset.
 
         Run independent executions concurrently. If the learner's query fails, explain why.
         If *our* reference query fails, that is a server error: raise, don't blame the learner.
         Feedback must not reveal rows from datasets other than the first (visible) one.
         """
+        if question.reference_sql is None:
+            raise ValueError(f"{question.id} is not a SQL question")
         async with asyncio.TaskGroup() as group:
             tasks = [
                 (
                     group.create_task(
                         self.runner.run(self.catalog.dataset_sql(name), question.reference_sql)
                     ),
-                    group.create_task(self.runner.run(self.catalog.dataset_sql(name), sql)),
+                    group.create_task(self.runner.run(self.catalog.dataset_sql(name), answer)),
                 )
                 for name in question.datasets
             ]

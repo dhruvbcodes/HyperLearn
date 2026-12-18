@@ -21,18 +21,24 @@
         <label for="skill">Skill</label>
         <select id="skill">
           <option value="">Suggested</option>
-          {% for skill in skills %}<option value="{{ skill }}">{{ skill }}</option>{% endfor %}
+          {% for topic, skills in topics.items() %}
+          <optgroup label="{{ topic }}">
+            {% for skill in skills %}<option value="{{ skill }}">{{ skill }}</option>{% endfor %}
+          </optgroup>
+          {% endfor %}
         </select>
         <button id="start" type="button">Start session</button>
       </section>
       <section id="session" hidden>
         <p id="prompt"></p>
-        <label for="sql">Your query</label>
-        <textarea id="sql" rows="10" maxlength="5000" spellcheck="false"></textarea>
+        <ul id="criteria" hidden></ul>
+        <label id="answer-label" for="answer">Your query</label>
+        <textarea id="answer" rows="10" maxlength="5000" spellcheck="false"></textarea>
         <button id="hint" type="button">Hint</button>
         <button id="submit" type="button">Submit</button>
         <button id="explain" type="button">Explain with my notes</button>
         <p id="hint-text"></p>
+        <ul id="feedback-lines"></ul>
         <div id="explain-result" hidden>
           <span id="explain-badge" class="badge" hidden>General explanation</span>
           <p id="explain-answer"></p>

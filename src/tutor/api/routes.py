@@ -65,7 +65,7 @@ async def get_session(session_id: UUID, user: CurrentUser, service: Service) -> 
 async def post_event(
     session_id: UUID, body: EventRequest, user: CurrentUser, service: Service, workflow: Workflow
 ) -> EventResponse:
-    event = Event(body.event_id, body.type, body.question_id, body.question_version, body.sql)
+    event = Event(body.event_id, body.type, body.question_id, body.question_version, body.text)
     outcome = await workflow.send_event(user.id, session_id, event)
     return EventResponse(
         session=to_response(service, outcome.session),
@@ -74,6 +74,7 @@ async def post_event(
         hints_total=outcome.hints_total,
         correct=outcome.correct,
         feedback=outcome.feedback,
+        details=outcome.details,
     )
 
 

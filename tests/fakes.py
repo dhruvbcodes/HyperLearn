@@ -12,7 +12,8 @@ class FakeGrader:
     async def grade(self, question, sql):
         self.calls += 1
         await asyncio.sleep(0.01)  # a real await, so races can happen
-        return Verdict(sql == "right", "feedback")
+        details = {"score": 1.0, "criteria": []} if sql == "details" else None
+        return Verdict(sql in ("right", "details"), "feedback", details)
 
 
 class Clock:

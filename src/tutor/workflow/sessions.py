@@ -22,7 +22,7 @@ from tutor.workflow.errors import (
 
 
 class Grader(Protocol):
-    async def grade(self, question: Question, sql: str) -> Verdict: ...
+    async def grade(self, question: Question, answer: str) -> Verdict: ...
 
 
 @dataclass(frozen=True)
@@ -131,7 +131,7 @@ class SessionService:
         event_id: UUID,
         question_id: str,
         question_version: int,
-        sql: str,
+        answer: str,
     ) -> Attempt:
         """Grade once, then record attempt, completed session and next review together.
 
@@ -154,7 +154,7 @@ class SessionService:
                 raise SessionClosed
             await self._check_rate(tx)
             try:
-                return await self._grade_and_commit(tx, event_id, sql)
+                return await self._grade_and_commit(tx, event_id, answer)
             except DuplicateEventError as exc:  # same event won concurrently in another session
                 raise EventConflict from exc
 
@@ -163,10 +163,10 @@ class SessionService:
         if await tx.count_recent_attempts(since) >= self.answers_per_minute:
             raise RateLimited
 
-    async def _grade_and_commit(self, tx: SessionTx, event_id: UUID, sql: str) -> Attempt:
+    async def _grade_and_commit(self, tx: SessionTx, event_id: UUID, answer: str) -> Attempt:
         session = tx.session
         question = self.catalog.get(session.question_id)
-        verdict = await self.grader.grade(question, sql)
+        verdict = await self.grader.grade(question, answer)
         now = self.clock()
         attempt = Attempt(
             event_id=event_id,
@@ -178,6 +178,7 @@ class SessionService:
             feedback=verdict.feedback,
             hints_used=session.hints_used,
             created_at=now,
+            details=verdict.details,
         )
         review = next_review(
             session.skill,

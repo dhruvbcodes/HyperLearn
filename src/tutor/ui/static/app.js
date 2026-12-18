@@ -20,31 +20,54 @@ async function api(path, body) {
 }
 
 // textContent only: server and learner text is never parsed as HTML.
+function fillList(list, lines) {
+  list.replaceChildren(
+    ...lines.map((line) => Object.assign(document.createElement("li"), { textContent: line })),
+  );
+}
+
 function render(next) {
   session = next;
   localStorage.setItem(SESSION_KEY, next.id);
   $("session").hidden = false;
   $("prompt").textContent = next.question.prompt;
+  const rubric = next.question.grader_type === "rubric";
+  $("answer-label").textContent = rubric ? "Your answer" : "Your query";
+  $("answer").spellcheck = rubric;
+  $("criteria").hidden = !rubric;
+  fillList($("criteria"), rubric ? next.question.criteria : []);
   const done = next.status === "completed";
   $("submit").disabled = done;
   $("hint").disabled = done;
 }
 
+// Rubric feedback is one line per criterion; SQL feedback stays a single message.
+function showVerdict(result) {
+  const verdict = result.correct ? "Correct." : "Not yet.";
+  if (result.details) {
+    $("message").textContent = verdict;
+    fillList($("feedback-lines"), result.feedback.split("\n"));
+  } else {
+    $("message").textContent = `${verdict} ${result.feedback}`;
+    fillList($("feedback-lines"), []);
+  }
+}
+
 async function sendEvent(type) {
-  const sql = type === "answer" ? $("sql").value : undefined;
-  const key = JSON.stringify([session.id, type, sql]);
+  const answer = type === "answer" ? $("answer").value : undefined;
+  const key = JSON.stringify([session.id, type, answer]);
   if (!pending.has(key)) pending.set(key, crypto.randomUUID());
   const result = await api(`/sessions/${session.id}/events`, {
     event_id: pending.get(key),
     type,
     question_id: session.question.id,
     question_version: session.question.version,
-    sql,
+    answer,
   });
   pending.delete(key);
   render(result.session);
   if (type === "hint") $("hint-text").textContent = result.hint;
-  else $("message").textContent = `${result.correct ? "Correct." : "Not yet."} ${result.feedback}`;
+  else showVerdict(result);
 }
 
 function showAuth(login) {
@@ -72,7 +95,8 @@ function onClick(id, action) {
 
 onClick("start", async () => {
   render(await api("/sessions", { skill: $("skill").value || null }));
-  $("sql").value = "";
+  $("answer").value = "";
+  fillList($("feedback-lines"), []);
   $("hint-text").textContent = "";
   $("explain-result").hidden = true;
 });

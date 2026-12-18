@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 from uuid import UUID
 
 
@@ -41,3 +42,4 @@ class Attempt:
     feedback: str
     hints_used: int
     created_at: datetime
+    details: dict[str, Any] | None = None

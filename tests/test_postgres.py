@@ -162,3 +162,13 @@ def test_migrations_are_idempotent(db_url):
     with psycopg.connect(db_url) as conn:
         count = conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0]
     assert count == len(list(MIGRATIONS_DIR.glob("*.sql")))
+
+
+async def test_attempt_details_survive_storage_and_replay(service, alice):
+    session = await service.start(alice, "ties")
+    event_id = uuid4()
+    saved = await answer(service, alice, session, "details", event_id)
+    assert saved.details == {"score": 1.0, "criteria": []}
+    assert (await service.repo.get_attempt(event_id)).details == saved.details
+    plain = await answer(service, alice, await service.start(alice, "gaps"))
+    assert plain.details is None

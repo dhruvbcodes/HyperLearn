@@ -11,7 +11,8 @@ def grader(catalog):
 
 async def test_every_reference_query_is_correct(grader, catalog):
     for question in catalog.all():
-        assert (await grader.grade(question, question.reference_sql)).correct, question.id
+        if question.grader_type == "sql":
+            assert (await grader.grade(question, question.reference_sql)).correct, question.id
 
 
 async def test_wrong_ranking_function_is_incorrect(grader, catalog):

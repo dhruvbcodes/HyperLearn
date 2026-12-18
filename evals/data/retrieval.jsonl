@@ -1,0 +1,20 @@
+{"query": "DENSE_RANK", "relevant": ["ranking-and-ties.md"], "kind": "keyword"}
+{"query": "ROW_NUMBER tie-breaker", "relevant": ["ranking-and-ties.md"], "kind": "keyword"}
+{"query": "ROWS BETWEEN UNBOUNDED PRECEDING", "relevant": ["frames-running-totals.md"], "kind": "keyword"}
+{"query": "LAG LEAD default NULL", "relevant": ["lag-lead.md"], "kind": "keyword"}
+{"query": "top N per group", "relevant": ["partition-by.md", "study-plan.md"], "kind": "keyword"}
+{"query": "julianday", "relevant": ["lag-lead.md"], "kind": "keyword"}
+{"query": "BM25 reciprocal rank fusion", "relevant": ["rag-basics.md"], "kind": "keyword"}
+{"query": "cross-encoder", "relevant": ["rag-basics.md"], "kind": "keyword"}
+{"query": "Recall@k MRR faithfulness", "relevant": ["rag-basics.md"], "kind": "keyword"}
+{"query": "Window functions study plan", "relevant": ["study-plan.md"], "kind": "keyword"}
+{"query": "gaps after ties", "relevant": ["ranking-and-ties.md"], "kind": "paraphrase"}
+{"query": "compare a row with the one before it", "relevant": ["lag-lead.md"], "kind": "paraphrase"}
+{"query": "restart the numbering for every group", "relevant": ["partition-by.md"], "kind": "paraphrase"}
+{"query": "why is my running total too large when dates repeat", "relevant": ["frames-running-totals.md"], "kind": "paraphrase"}
+{"query": "top three distinct salaries", "relevant": ["ranking-and-ties.md"], "kind": "paraphrase"}
+{"query": "how do I stop the model making things up from retrieved text", "relevant": ["rag-basics.md"], "kind": "paraphrase"}
+{"query": "split documents into smaller pieces for search", "relevant": ["rag-basics.md"], "kind": "paraphrase"}
+{"query": "measuring how good search results are before release", "relevant": ["rag-basics.md"], "kind": "paraphrase"}
+{"query": "average of the current sale and the two before it", "relevant": ["frames-running-totals.md"], "kind": "paraphrase"}
+{"query": "which topic should I study first", "relevant": ["study-plan.md"], "kind": "paraphrase"}
