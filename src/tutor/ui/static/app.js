@@ -146,6 +146,12 @@ async function enter() {
   }
 }
 
+onClick("new-token", async () => {
+  const result = await api("/tokens", { name: "tutor-sync" });
+  $("token-value").textContent = result.token;
+  $("token-help").hidden = false;
+});
+
 onClick("logout", async () => {
   await api("/auth/logout", {});
   localStorage.removeItem(SESSION_KEY);
