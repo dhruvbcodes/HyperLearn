@@ -13,7 +13,7 @@ dependencies = [
     "langchain-groq>=1.2.1",
     "langgraph>=1.3.4",
     "langgraph-checkpoint-postgres>=3.3.0",
-    "mcp>=1.10",
+    "mcp>=2.3",
     "model2vec>=0.13.0",
     "psycopg[binary,pool]>=3.2",
     "pydantic>=2.9",
@@ -22,6 +22,7 @@ dependencies = [
 ]
 
 [project.scripts]
+tutor-import = "tutor.questions.importer:main"
 tutor-migrate = "tutor.storage.migrate:main"
 tutor-sync = "tutor.vault_cli:main"
 

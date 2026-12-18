@@ -9,6 +9,8 @@ from uuid import UUID, uuid4
 from tutor.grading.models import Verdict
 from tutor.progress.scheduler import next_review
 from tutor.questions.catalog import Catalog, Question
+from tutor.questions.sources.base import LocalQuestionSource, QuestionSource
+from tutor.questions.store import CatalogStore
 from tutor.storage.base import DuplicateEventError, Repository, SessionTx
 from tutor.storage.models import Attempt, Session, SessionStatus
 from tutor.workflow.errors import (
@@ -40,17 +42,29 @@ def utc_now() -> datetime:
 class SessionService:
     def __init__(
         self,
-        catalog: Catalog,
+        catalog: Catalog | CatalogStore,
         repo: Repository,
         grader: Grader,
         clock: Callable[[], datetime] = utc_now,
         answers_per_minute: int = 10,
+        source: QuestionSource | None = None,
     ) -> None:
-        self.catalog = catalog
+        self.store = catalog if isinstance(catalog, CatalogStore) else CatalogStore(catalog)
+        self.source = source or LocalQuestionSource(self.store)
         self.repo = repo
         self.grader = grader
         self.clock = clock
         self.answers_per_minute = answers_per_minute
+
+    @property
+    def catalog(self) -> Catalog:
+        """The current snapshot. Do not hold it across requests."""
+        return self.store.current
+
+    async def question(self, question_id: str) -> Question:
+        """A question a session points at, loading imports another instance may have served."""
+        await self.store.ensure(question_id)
+        return self.catalog.get(question_id)
 
     async def get(self, user_id: int, session_id: UUID) -> Session:
         session = await self.repo.get_session(user_id, session_id)
@@ -63,9 +77,11 @@ class SessionService:
 
         - No skill given: use the most overdue review's skill, else the catalog's first.
         - Unknown skill: raise UnknownSkill.
-        - Prefer a question of that skill that has never been attempted. If all have
-          been, reuse the one attempted longest ago.
+        - Candidates come from the question source (the catalog itself, or the MCP server
+          with the catalog as fallback). Prefer one that has never been attempted. If all
+          have been, reuse the one attempted longest ago.
         """
+        await self.store.refresh_if_stale()
         if skill is None:
             skill = await self._default_skill(user_id)
         if skill not in self.catalog.skills():
@@ -86,9 +102,16 @@ class SessionService:
             last_attempt[attempt.question_id] = max(
                 attempt.created_at, last_attempt.get(attempt.question_id, attempt.created_at)
             )
-        questions = self.catalog.by_skill(skill)
+        questions = await self._candidates(skill)
         fresh = [q for q in questions if q.id not in last_attempt]
         return fresh[0] if fresh else min(questions, key=lambda q: last_attempt[q.id])
+
+    async def _candidates(self, skill: str) -> list[Question]:
+        """Source ids that exist in the snapshot and match the skill; else the catalog's own."""
+        catalog = self.catalog
+        ids = await self.source.candidates(catalog.topic_of(skill), skill)
+        usable = [catalog.get(i) for i in dict.fromkeys(ids) if catalog.has(i)]
+        return [q for q in usable if q.skill == skill] or catalog.by_skill(skill)
 
     def check_question(self, session: Session, question_id: str, question_version: int) -> None:
         if (session.question_id, session.question_version) != (question_id, question_version):
@@ -108,7 +131,7 @@ class SessionService:
         """
         async with self.repo.locked_session(user_id, session_id) as tx:
             session = tx.session
-            question = self.catalog.get(session.question_id)
+            question = await self.question(session.question_id)
             if event_id in session.hint_event_ids:
                 return self._hint_result(question, session, event_id)
             self.check_question(session, question_id, question_version)
@@ -165,7 +188,7 @@ class SessionService:
 
     async def _grade_and_commit(self, tx: SessionTx, event_id: UUID, answer: str) -> Attempt:
         session = tx.session
-        question = self.catalog.get(session.question_id)
+        question = await self.question(session.question_id)
         verdict = await self.grader.grade(question, answer)
         now = self.clock()
         attempt = Attempt(

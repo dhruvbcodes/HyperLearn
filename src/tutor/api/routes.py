@@ -34,13 +34,13 @@ Service = Annotated[SessionService, Depends(get_service)]
 Workflow = Annotated[TutorWorkflow, Depends(get_workflow)]
 
 
-def to_response(service: SessionService, session: Session) -> SessionResponse:
+async def to_response(service: SessionService, session: Session) -> SessionResponse:
     return SessionResponse(
         id=session.id,
         status=session.status,
         hints_used=session.hints_used,
         next_action="done" if session.status is SessionStatus.COMPLETED else "answer_or_hint",
-        question=service.catalog.get(session.question_id).public(),
+        question=(await service.question(session.question_id)).public(),
     )
 
 
@@ -53,12 +53,12 @@ async def healthz() -> dict[str, str]:
 async def start_session(
     body: StartSessionRequest, user: CurrentUser, service: Service, workflow: Workflow
 ) -> SessionResponse:
-    return to_response(service, await workflow.start(user.id, body.skill))
+    return await to_response(service, await workflow.start(user.id, body.skill))
 
 
 @router.get("/sessions/{session_id}")
 async def get_session(session_id: UUID, user: CurrentUser, service: Service) -> SessionResponse:
-    return to_response(service, await service.get(user.id, session_id))
+    return await to_response(service, await service.get(user.id, session_id))
 
 
 @router.post("/sessions/{session_id}/events")
@@ -68,7 +68,7 @@ async def post_event(
     event = Event(body.event_id, body.type, body.question_id, body.question_version, body.text)
     outcome = await workflow.send_event(user.id, session_id, event)
     return EventResponse(
-        session=to_response(service, outcome.session),
+        session=await to_response(service, outcome.session),
         hint=outcome.hint,
         hint_level=outcome.hint_level,
         hints_total=outcome.hints_total,

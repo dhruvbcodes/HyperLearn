@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     groq_model: str = "llama-3.3-70b-versatile"
     llm_timeout_s: float = Field(20.0, gt=0, le=60)
 
+    # Question lookup through the MCP server. Without a URL the app reads its catalog directly.
+    mcp_url: str | None = None
+    mcp_token: SecretStr | None = None
+    mcp_timeout_s: float = Field(3.0, gt=0, le=30)
+
     # Auth.
     secret_key: SecretStr | None = None
     github_client_id: str | None = None

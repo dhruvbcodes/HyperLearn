@@ -7,3 +7,7 @@ button, select { font: inherit; padding: 0.35rem 0.9rem; }
 #prompt { white-space: pre-wrap; }
 .badge { display: inline-block; padding: 0 0.5rem; border: 1px solid currentColor; border-radius: 0.75rem; font-size: 0.85rem; }
 #explain-answer { white-space: pre-wrap; }
+
+/* Demo question source page */
+.question { border: 1px solid #ccc; border-radius: 6px; margin: 1rem 0; padding: 0 1rem 1rem; }
+.question .prompt, .question .reference { white-space: pre-wrap; }

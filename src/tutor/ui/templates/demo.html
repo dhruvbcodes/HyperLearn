@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>HyperLearn demo questions</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="/static/demo.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Demo question source</h1>
+      <p id="license">{{ license }}</p>
+      <!-- The cards are drawn by demo.js from this block, so reading them needs a real browser. -->
+      <script type="application/json" id="data">{{ questions | tojson }}</script>
+      <div id="questions"></div>
+    </main>
+  </body>
+</html>

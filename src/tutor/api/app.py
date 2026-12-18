@@ -10,9 +10,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.routing import Route
 
 from tutor.api.auth import default_http_client, dev_router
 from tutor.api.auth import router as auth_router
+from tutor.api.demo import build_demo_router
 from tutor.api.notes_routes import ExplainLimiter
 from tutor.api.notes_routes import router as notes_router
 from tutor.api.routes import router
@@ -31,8 +33,13 @@ from tutor.grading.service import SqlGrader
 from tutor.llm.explain import groq_llm_factory
 from tutor.notes.repository import NotesRepository
 from tutor.questions.catalog import Catalog
+from tutor.questions.mcp_server import McpGateway
+from tutor.questions.sources.base import FallbackQuestionSource, LocalQuestionSource, QuestionSource
+from tutor.questions.sources.mcp_source import McpQuestionSource
+from tutor.questions.store import CatalogStore
 from tutor.retrieval.embeddings import Model2VecEmbedder
 from tutor.storage.base import Repository
+from tutor.storage.catalog_pg import PostgresImportedQuestions
 from tutor.storage.memory import InMemoryRepository
 from tutor.storage.postgres import PostgresRepository
 from tutor.workflow.checkpoint import Checkpointers, MemoryCheckpointers, PostgresCheckpointers
@@ -64,6 +71,23 @@ def session_secret(settings: Settings) -> str:
     return secrets.token_urlsafe(32)  # debug only: sessions reset on every restart
 
 
+def build_store(settings: Settings, repo: Repository) -> CatalogStore:
+    bundled = Catalog.load(settings.fixtures_dir)
+    if isinstance(repo, PostgresRepository):
+        return CatalogStore(bundled, PostgresImportedQuestions(repo))
+    return CatalogStore(bundled)
+
+
+def build_question_source(settings: Settings, store: CatalogStore) -> QuestionSource:
+    local = LocalQuestionSource(store)
+    if settings.mcp_url and settings.mcp_token:
+        mcp = McpQuestionSource(
+            settings.mcp_url, settings.mcp_token.get_secret_value(), settings.mcp_timeout_s
+        )
+        return FallbackQuestionSource(mcp, local)
+    return local
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     logging.basicConfig(level=logging.INFO)
@@ -78,6 +102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await app.state.workflow.open()
         yield
         await app.state.workflow.close()
+        await app.state.mcp.close()
         if isinstance(repo, PostgresRepository):
             await repo.close()
 
@@ -89,7 +114,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if settings.debug else None,
     )
 
-    catalog = Catalog.load(settings.fixtures_dir)
+    store = build_store(settings, repo)
     runner = SandboxRunner(
         timeout_s=settings.grader_timeout_s, concurrency=settings.grader_concurrency
     )
@@ -103,14 +128,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.llm_factory = groq_llm_factory(key, settings.groq_model, settings.llm_timeout_s)
     app.state.explain_limiter = ExplainLimiter(per_minute=10)
     app.state.service = SessionService(
-        catalog,
+        store,
         repo,
         # Looked up per call so a replaced app.state.llm_factory is honoured.
         GradingRouter(
-            SqlGrader(catalog, runner),
+            # Datasets are bundled; imported questions only reference them.
+            SqlGrader(store.bundled, runner),
             RubricGrader(lambda: app.state.llm_factory(), settings.llm_timeout_s + 5),
         ),
         answers_per_minute=settings.answers_per_minute,
+        source=build_question_source(settings, store),
     )
     app.state.workflow = TutorWorkflow(app.state.service, checkpointers)
 
@@ -144,15 +171,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(router)
     app.include_router(auth_router)
     app.include_router(notes_router)
+    app.state.mcp = McpGateway(store, repo)
+    app.router.routes.append(Route("/mcp", app.state.mcp))
     show_dev_login = settings.dev_login and settings.debug
     if show_dev_login:
         app.include_router(dev_router)
     app.mount("/static", StaticFiles(directory=UI_DIR / "static"), name="static")
     templates = Jinja2Templates(directory=UI_DIR / "templates")
+    app.include_router(build_demo_router(settings.fixtures_dir, templates))
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     async def index(request: Request):
-        context = {"topics": catalog.skills_by_topic(), "dev_login": show_dev_login}
+        await store.refresh_if_stale()
+        context = {"topics": store.current.skills_by_topic(), "dev_login": show_dev_login}
         return templates.TemplateResponse(request, "index.html", context)
 
     return app

@@ -1,0 +1,22 @@
+name: Import questions
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"  # Mondays, 05:17 UTC
+permissions:
+  contents: read
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.IMPORT_DATABASE_URL }}
+      IMPORT_SOURCE_URL: ${{ vars.IMPORT_SOURCE_URL || 'https://hyperlearn-eight.vercel.app/demo/questions' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --locked --group importer
+      - run: uv run --group importer playwright install --with-deps chromium
+      - run: uv run --group importer tutor-import --source "$IMPORT_SOURCE_URL"

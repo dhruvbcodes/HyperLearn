@@ -222,7 +222,7 @@ async def explain_route(
     query = body.query
     if body.session_id is not None:
         session = await service.get(user.id, body.session_id)
-        query = service.catalog.get(session.question_id).prompt[:500]
+        query = (await service.question(session.question_id)).prompt[:500]
     assert query is not None  # noqa: S101 (validated: exactly one source)
     vault_id = await resolve_vault(notes, user.id, body.vault)
     llm: LLM | None = request.app.state.llm_factory()
@@ -250,6 +250,7 @@ async def export_review(request: Request, user: CurrentUser, service: Service) -
     notes: NotesRepository | None = request.app.state.notes
     attempts = await service.repo.list_attempts(user.id)
     seen: dict[str, str] = {}
+    await service.store.refresh_if_stale()
     for question in service.catalog.all():
         seen.setdefault(question.skill, question.topic)
     items = []

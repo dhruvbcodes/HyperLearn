@@ -1,0 +1,77 @@
+{
+  "license": "CC BY 4.0 — HyperLearn demo",
+  "questions": [
+    {
+      "provider_id": "demo-percent-rank",
+      "version": 1,
+      "topic": "sql-window-functions",
+      "skill": "ties",
+      "difficulty": "medium",
+      "prompt": "Show how each employee's salary compares with everyone else's. Return name, salary and pct, where pct is the percent rank of the salary (lowest salary is 0, equal salaries share a value) rounded to 2 decimals. Order by salary descending, then name.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+      "ordered": true,
+      "datasets": [
+        "visible",
+        "hidden"
+      ],
+      "hints": [
+        "One window function reports relative standing as a fraction between 0 and 1.",
+        "ROUND(PERCENT_RANK() OVER (ORDER BY salary), 2)"
+      ],
+      "reference_sql": "SELECT name, salary, ROUND(PERCENT_RANK() OVER (ORDER BY salary), 2) AS pct FROM employees ORDER BY salary DESC, name"
+    },
+    {
+      "provider_id": "demo-payroll-share",
+      "version": 1,
+      "topic": "sql-window-functions",
+      "skill": "partitions",
+      "difficulty": "medium",
+      "prompt": "For each employee, return name, department and share, the percentage of their department's total payroll that their salary makes up, rounded to 1 decimal. Order by department, then name.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+      "ordered": true,
+      "datasets": [
+        "visible",
+        "hidden"
+      ],
+      "hints": [
+        "You need each department's total next to every row, without collapsing rows.",
+        "SUM(salary) OVER (PARTITION BY department); multiply by 100.0 to avoid integer division."
+      ],
+      "reference_sql": "SELECT name, department, ROUND(salary * 100.0 / SUM(salary) OVER (PARTITION BY department), 1) AS share FROM employees ORDER BY department, name"
+    },
+    {
+      "provider_id": "demo-moving-average",
+      "version": 1,
+      "topic": "sql-window-functions",
+      "skill": "frames",
+      "difficulty": "hard",
+      "prompt": "For each sale return rep, sale_date, amount and moving_avg, the average amount of that rep's current sale and up to two sales before it (by sale_date), rounded to 2 decimals. Order by rep, then sale_date.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+      "ordered": true,
+      "datasets": [
+        "visible",
+        "hidden"
+      ],
+      "hints": [
+        "The average covers a window of rows, not the whole partition.",
+        "AVG(amount) OVER (PARTITION BY rep ORDER BY sale_date ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)"
+      ],
+      "reference_sql": "SELECT rep, sale_date, amount, ROUND(AVG(amount) OVER (PARTITION BY rep ORDER BY sale_date ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 2) AS moving_avg FROM sales ORDER BY rep, sale_date"
+    },
+    {
+      "provider_id": "demo-next-login",
+      "version": 1,
+      "topic": "sql-window-functions",
+      "skill": "gaps",
+      "difficulty": "medium",
+      "prompt": "For every login return user_id, login_date and next_login, the same user's next login date (NULL for their last login). Order by user_id, then login_date.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+      "ordered": true,
+      "datasets": [
+        "visible",
+        "hidden"
+      ],
+      "hints": [
+        "Look forward one row inside each user's own logins.",
+        "LEAD(login_date) OVER (PARTITION BY user_id ORDER BY login_date)"
+      ],
+      "reference_sql": "SELECT user_id, login_date, LEAD(login_date) OVER (PARTITION BY user_id ORDER BY login_date) AS next_login FROM logins ORDER BY user_id, login_date"
+    }
+  ]
+}

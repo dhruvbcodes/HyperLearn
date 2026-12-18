@@ -26,6 +26,9 @@ class QuestionHead(BaseModel):
     difficulty: str
     prompt: str
     grader_type: Literal["sql", "rubric"] = "sql"
+    # Where an imported question came from. Bundled questions leave both empty.
+    source_url: str | None = None
+    license: str | None = None
 
 
 class PublicQuestion(QuestionHead):
@@ -76,7 +79,7 @@ class Catalog:
         missing = {name for q in questions for name in q.datasets} - datasets.keys()
         if missing:
             raise ValueError(f"unknown datasets: {sorted(missing)}")
-        self._datasets = datasets
+        self.datasets = datasets
         topic_of: dict[str, str] = {}
         for q in questions:
             if topic_of.setdefault(q.skill, q.topic) != q.topic:
@@ -94,6 +97,9 @@ class Catalog:
     def get(self, question_id: str) -> Question:
         return self._questions[question_id]
 
+    def has(self, question_id: str) -> bool:
+        return question_id in self._questions
+
     def all(self) -> list[Question]:
         return list(self._questions.values())
 
@@ -110,8 +116,11 @@ class Catalog:
                 grouped[q.topic].append(q.skill)
         return grouped
 
+    def topic_of(self, skill: str) -> str:
+        return next(q.topic for q in self._questions.values() if q.skill == skill)
+
     def by_skill(self, skill: str) -> list[Question]:
         return [q for q in self._questions.values() if q.skill == skill]
 
     def dataset_sql(self, name: str) -> str:
-        return self._datasets[name]
+        return self.datasets[name]
