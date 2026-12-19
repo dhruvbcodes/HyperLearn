@@ -3,57 +3,115 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
     <title>HyperLearn</title>
+    <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/style.css">
+    <script src="/static/shader.js" defer></script>
     <script src="/static/app.js" defer></script>
   </head>
-  <body>
-    <main>
-      <h1>HyperLearn</h1>
-      <nav id="auth">
-        <span id="whoami"></span>
-        <a id="login" href="/auth/login" hidden>Log in with GitHub</a>
-        {% if dev_login %}<button id="dev-login" type="button" hidden>Dev login</button>{% endif %}
-        <button id="logout" type="button" hidden>Log out</button>
-      </nav>
-      <div id="app" hidden>
-      <section>
-        <label for="skill">Skill</label>
-        <select id="skill">
-          <option value="">Suggested</option>
-          {% for topic, skills in topics.items() %}
-          <optgroup label="{{ topic }}">
-            {% for skill in skills %}<option value="{{ skill }}">{{ skill }}</option>{% endfor %}
-          </optgroup>
-          {% endfor %}
-        </select>
-        <button id="start" type="button">Start session</button>
-      </section>
-      <section id="session" hidden>
-        <p id="prompt"></p>
-        <ul id="criteria" hidden></ul>
-        <label id="answer-label" for="answer">Your query</label>
-        <textarea id="answer" rows="10" maxlength="5000" spellcheck="false"></textarea>
-        <button id="hint" type="button">Hint</button>
-        <button id="submit" type="button">Submit</button>
-        <button id="explain" type="button">Explain with my notes</button>
-        <p id="hint-text"></p>
-        <ul id="feedback-lines"></ul>
-        <div id="explain-result" hidden>
-          <span id="explain-badge" class="badge" hidden>General explanation</span>
-          <p id="explain-answer"></p>
-          <ul id="explain-citations"></ul>
-        </div>
-      </section>
-      <p><a id="review-link" href="/reviews/export.md" download="Review.md">Download Review.md</a></p>
-      <section>
-        <button id="new-token" type="button">Create sync token</button>
-        <p id="token-help" hidden>Copy it now; it is shown once. Use it as <code>HYPERLEARN_TOKEN</code> for <code>tutor-sync</code>.</p>
-        <code id="token-value"></code>
-        <ul id="token-list"></ul>
-      </section>
+  <body class="auth-pending">
+    <header class="topbar">
+      <div class="container topbar-inner">
+        {% include "_brand.html" %}
+        <nav id="auth" aria-label="Account">
+          <span id="whoami"></span>
+          <a id="login" class="btn btn-primary" href="/auth/login" hidden>
+            <svg class="icon-github" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+            <span>Log in<span class="hide-narrow"> with GitHub</span></span>
+          </a>
+          {% if dev_login %}<button id="dev-login" class="btn btn-secondary" type="button" hidden>Dev login</button>{% endif %}
+          <button id="logout" class="btn btn-quiet" type="button" hidden>Log out</button>
+        </nav>
       </div>
-      <p id="message" role="status"></p>
+    </header>
+
+    <section class="hero" id="hero">
+      <canvas id="hero-shader" aria-hidden="true"></canvas>
+      <div class="container hero-inner">
+        <h1>Learn window functions by writing them.</h1>
+        <p class="hero-sub">Practise SQL and RAG design, get hints grounded in your own Obsidian notes, and review on a schedule.</p>
+        <p class="hero-cta"><a class="btn btn-primary btn-large" href="/auth/login">Start learning</a></p>
+      </div>
+    </section>
+
+    <main class="container stack">
+      <div id="app" hidden>
+        <div class="toolbar">
+          <label class="sr-only" for="skill">Skill</label>
+          <div class="select-wrap">
+            <select id="skill" class="select">
+              <option value="">Suggested</option>
+              {% for topic, skills in topics.items() %}
+              <optgroup label="{{ topic }}">
+                {% for skill in skills %}<option value="{{ skill }}">{{ skill }}</option>{% endfor %}
+              </optgroup>
+              {% endfor %}
+            </select>
+          </div>
+          <button id="start" class="btn btn-primary" type="button">Start session</button>
+          <a id="review-link" class="btn btn-secondary toolbar-end" href="/reviews/export.md" download="Review.md">Download Review.md</a>
+        </div>
+
+        <section id="session" class="panel" aria-label="Practice session" hidden>
+          <p id="prompt"></p>
+          <ul id="criteria" class="checklist" hidden></ul>
+          <label id="answer-label" for="answer">Your query</label>
+          <textarea id="answer" rows="10" maxlength="5000" spellcheck="false"></textarea>
+          <div class="actions">
+            <div class="actions-group">
+              <button id="hint" class="btn btn-secondary" type="button">Hint</button>
+              <button id="explain" class="btn btn-secondary" type="button">Explain with my notes</button>
+            </div>
+            <button id="submit" class="btn btn-primary" type="button">Submit</button>
+          </div>
+          <div class="results">
+            <div class="callout">
+              <svg class="callout-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1.1 1.3 1.1 2.2h5c0-.9.5-1.7 1.1-2.2A6 6 0 0 0 12 3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <p id="hint-text"></p>
+            </div>
+            <ul id="feedback-lines"></ul>
+            <div id="explain-result" hidden>
+              <span id="explain-badge" class="badge" hidden>General explanation</span>
+              <p id="explain-answer"></p>
+              <ul id="explain-citations"></ul>
+            </div>
+          </div>
+        </section>
+
+        <section class="sync" aria-labelledby="sync-title">
+          <h2 id="sync-title">Sync your notes</h2>
+          <p class="sync-lead">Run <code>tutor-sync</code> on your Obsidian vault so hints and explanations can cite your own notes.</p>
+          <div class="sync-actions">
+            <button id="new-token" class="btn btn-secondary" type="button">Create sync token</button>
+          </div>
+          <p id="token-help" hidden>Copy it now; it is shown once. Use it as <code>HYPERLEARN_TOKEN</code> for <code>tutor-sync</code>.</p>
+          <div id="token-field" class="token-field" hidden>
+            <code id="token-value"></code>
+            <button id="copy-token" class="btn btn-secondary" type="button">Copy</button>
+          </div>
+          <ul id="token-list" class="token-list"></ul>
+        </section>
+      </div>
+      <p id="message" role="status" aria-live="polite"></p>
     </main>
+
+    <section class="landing container" aria-label="What HyperLearn does">
+      <div class="feature">
+        <svg class="feature-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <h2>Practise</h2>
+        <p>Write real queries against real data and get precise feedback on the first thing that is off.</p>
+      </div>
+      <div class="feature">
+        <svg class="feature-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <h2>Explain from your notes</h2>
+        <p>Hints and explanations cite the notes you already wrote, so they sound like you.</p>
+      </div>
+      <div class="feature">
+        <svg class="feature-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <h2>Review on schedule</h2>
+        <p>Questions come back when you are about to forget them, and export to a Review.md.</p>
+      </div>
+    </section>
   </body>
 </html>

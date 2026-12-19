@@ -3,12 +3,19 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
     <title>HyperLearn demo questions</title>
+    <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/style.css">
     <script src="/static/demo.js" defer></script>
   </head>
-  <body>
-    <main>
+  <body class="demo-page">
+    <header class="topbar">
+      <div class="container topbar-inner">
+        {% include "_brand.html" %}
+      </div>
+    </header>
+    <main class="container demo-main">
       <h1>Demo question source</h1>
       <p id="license">{{ license }}</p>
       <!-- The cards are drawn by demo.js from this block, so reading them needs a real browser. -->

@@ -26,10 +26,28 @@ function fillList(list, lines) {
   );
 }
 
+// Status line. kind is "correct", "wrong" or "error"; anything else is neutral.
+function say(text, kind = "") {
+  const node = $("message");
+  node.textContent = text;
+  node.className = kind ? `is-${kind}` : "";
+  if (text && node.scrollIntoView) {
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    node.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
+  }
+}
+
+// The status line sits under the action bar while a session is open, elsewhere it stays in <main>.
+function placeMessage(inSession) {
+  const home = inSession ? $("session").querySelector(".results") : document.querySelector("main");
+  if ($("message").parentElement !== home) home.prepend($("message"));
+}
+
 function render(next) {
   session = next;
   localStorage.setItem(SESSION_KEY, next.id);
   $("session").hidden = false;
+  placeMessage(true);
   $("prompt").textContent = next.question.prompt;
   const rubric = next.question.grader_type === "rubric";
   $("answer-label").textContent = rubric ? "Your answer" : "Your query";
@@ -44,11 +62,12 @@ function render(next) {
 // Rubric feedback is one line per criterion; SQL feedback stays a single message.
 function showVerdict(result) {
   const verdict = result.correct ? "Correct." : "Not yet.";
+  const kind = result.correct ? "correct" : "wrong";
   if (result.details) {
-    $("message").textContent = verdict;
+    say(verdict, kind);
     fillList($("feedback-lines"), result.feedback.split("\n"));
   } else {
-    $("message").textContent = `${verdict} ${result.feedback}`;
+    say(`${verdict} ${result.feedback}`, kind);
     fillList($("feedback-lines"), []);
   }
 }
@@ -77,17 +96,22 @@ function showAuth(login) {
   $("login").hidden = loggedIn;
   if ($("dev-login")) $("dev-login").hidden = loggedIn;
   $("app").hidden = !loggedIn;
+  document.body.classList.toggle("signed-in", loggedIn);
+  document.body.classList.remove("auth-pending");
+  if (!loggedIn) placeMessage(false);
 }
 
 function onClick(id, action) {
   $(id).addEventListener("click", async () => {
     $(id).disabled = true;
-    $("message").textContent = "";
+    $(id).setAttribute("aria-busy", "true");
+    say("");
     try {
       await action();
     } catch (error) {
-      $("message").textContent = error.message;
+      say(error.message, "error");
     } finally {
+      $(id).removeAttribute("aria-busy");
       $(id).disabled = ["hint", "submit"].includes(id) && session?.status === "completed";
     }
   });
@@ -114,7 +138,7 @@ function showExplanation(result) {
     item.textContent = cite.heading ? `${cite.path} \u203a ${cite.heading}` : cite.path;
     list.append(item);
   }
-  if (result.note) $("message").textContent = `${result.note}. Showing matching notes.`;
+  if (result.note) say(`${result.note}. Showing matching notes.`);
 }
 
 onClick("explain", async () => {
@@ -151,12 +175,17 @@ async function enter() {
 
 // One row per token: name, expiry and a Revoke button. The secret itself is never listed.
 function tokenRow(token) {
-  const row = document.createElement("li");
+  const row = Object.assign(document.createElement("li"), { className: "token-row" });
   const expires = new Date(token.expires_at).toLocaleDateString();
-  row.append(Object.assign(document.createElement("span"), {
-    textContent: `${token.name} (expires ${expires}) `,
-  }));
+  row.append(
+    Object.assign(document.createElement("span"), { className: "token-name", textContent: token.name }),
+    Object.assign(document.createElement("span"), {
+      className: "token-expiry",
+      textContent: `Expires ${expires}`,
+    }),
+  );
   const revoke = Object.assign(document.createElement("button"), {
+    className: "btn btn-danger",
     type: "button",
     textContent: "Revoke",
   });
@@ -165,7 +194,7 @@ function tokenRow(token) {
       await api(`/tokens/${token.id}`, undefined, "DELETE");
       await loadTokens();
     } catch (error) {
-      $("message").textContent = error.message;
+      say(error.message, "error");
     }
   });
   row.append(revoke);
@@ -179,8 +208,20 @@ async function loadTokens() {
 onClick("new-token", async () => {
   const result = await api("/tokens", { name: "tutor-sync" });
   $("token-value").textContent = result.token;
+  $("token-field").hidden = false;
   $("token-help").hidden = false;
   await loadTokens();
+});
+
+$("copy-token").addEventListener("click", async () => {
+  const button = $("copy-token");
+  try {
+    await navigator.clipboard.writeText($("token-value").textContent);
+    button.textContent = "Copied";
+    setTimeout(() => { button.textContent = "Copy"; }, 1500);
+  } catch {
+    say("Could not copy. Select the token and copy it by hand.", "error");
+  }
 });
 
 onClick("logout", async () => {
@@ -188,6 +229,9 @@ onClick("logout", async () => {
   localStorage.removeItem(SESSION_KEY);
   session = null;
   $("session").hidden = true;
+  $("token-value").textContent = "";
+  $("token-field").hidden = true;
+  $("token-help").hidden = true;
   showAuth(null);
 });
 if ($("dev-login")) {
