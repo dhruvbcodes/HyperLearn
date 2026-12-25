@@ -61,6 +61,33 @@ class ReviewResponse(BaseModel):
     due_at: datetime
 
 
+class SkillProgressResponse(BaseModel):
+    topic: str
+    topic_label: str
+    skill: str
+    label: str
+    attempts: int
+    independent: int
+    last_attempt_at: datetime | None
+    due_at: datetime | None
+    due: bool
+
+
+class ProgressResponse(BaseModel):
+    skills: list[SkillProgressResponse]
+    due_count: int
+
+
+class TableResponse(BaseModel):
+    name: str
+    columns: list[str]
+    rows: list[list[int | float | str | None]]
+
+
+class TablesResponse(BaseModel):
+    tables: list[TableResponse]
+
+
 class UserResponse(BaseModel):
     login: str
 

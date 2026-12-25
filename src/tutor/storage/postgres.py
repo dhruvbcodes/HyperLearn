@@ -216,11 +216,12 @@ class PostgresRepository:
             )
             return [Attempt(**row) for row in await cur.fetchall()]
 
-    async def count_open_sessions(self, user_id: int) -> int:
+    async def count_open_sessions(self, user_id: int, since: datetime) -> int:
         async with self._conn() as conn:
             cur = await conn.execute(
-                "SELECT count(*) AS n FROM sessions WHERE user_id = %s AND status = %s",
-                (user_id, SessionStatus.AWAITING_ANSWER.value),
+                "SELECT count(*) AS n FROM sessions "
+                "WHERE user_id = %s AND status = %s AND created_at > %s",
+                (user_id, SessionStatus.AWAITING_ANSWER.value, since),
             )
             row = await cur.fetchone()
         return row["n"] if row else 0
@@ -241,6 +242,15 @@ class PostgresRepository:
                 "SELECT skill, interval_days, due_at FROM reviews "
                 "WHERE user_id = %s AND due_at <= %s ORDER BY due_at",
                 (user_id, now),
+            )
+            return [Review(**row) for row in await cur.fetchall()]
+
+    async def list_reviews(self, user_id: int) -> list[Review]:
+        async with self._conn() as conn:
+            cur = await conn.execute(
+                "SELECT skill, interval_days, due_at FROM reviews WHERE user_id = %s "
+                "ORDER BY due_at",
+                (user_id,),
             )
             return [Review(**row) for row in await cur.fetchall()]
 

@@ -30,7 +30,7 @@
       <canvas id="hero-shader" aria-hidden="true"></canvas>
       <div class="container hero-inner">
         <h1>Learn window functions by writing them.</h1>
-        <p class="hero-sub">Practise SQL and RAG design, get hints grounded in your own Obsidian notes, and review on a schedule.</p>
+        <p class="hero-sub">Practise SQL and RAG design with step-by-step hints, explanations that can cite your own Obsidian notes, and review on a schedule.</p>
         <p class="hero-cta"><a class="btn btn-primary btn-large" href="/auth/login">Start learning</a></p>
       </div>
     </section>
@@ -43,8 +43,8 @@
             <select id="skill" class="select">
               <option value="">Suggested</option>
               {% for topic, skills in topics.items() %}
-              <optgroup label="{{ topic }}">
-                {% for skill in skills %}<option value="{{ skill }}">{{ skill }}</option>{% endfor %}
+              <optgroup label="{{ topic_label(topic) }}">
+                {% for skill in skills %}<option value="{{ skill }}">{{ skill_label(skill) }}</option>{% endfor %}
               </optgroup>
               {% endfor %}
             </select>
@@ -56,6 +56,11 @@
         <section id="session" class="panel" aria-label="Practice session" hidden>
           <p id="prompt"></p>
           <ul id="criteria" class="checklist" hidden></ul>
+          <details id="tables" hidden>
+            <summary>Sample tables</summary>
+            <p class="tables-note">Answers are also checked on other data.</p>
+            <div id="tables-body" class="tables-body"></div>
+          </details>
           <label id="answer-label" for="answer">Your query</label>
           <textarea id="answer" rows="10" maxlength="5000" spellcheck="false"></textarea>
           <div class="actions">
@@ -64,6 +69,7 @@
               <button id="explain" class="btn btn-secondary" type="button">Explain with my notes</button>
             </div>
             <button id="submit" class="btn btn-primary" type="button">Submit</button>
+            <button id="next" class="btn btn-primary" type="button" hidden>Next question</button>
           </div>
           <div class="results">
             <div class="callout">
@@ -79,9 +85,15 @@
           </div>
         </section>
 
+        <section id="progress" class="progress" aria-labelledby="progress-title" hidden>
+          <h2 id="progress-title">Your progress</h2>
+          <p id="progress-lead" class="progress-lead"></p>
+          <div id="progress-list"></div>
+        </section>
+
         <section class="sync" aria-labelledby="sync-title">
           <h2 id="sync-title">Sync your notes</h2>
-          <p class="sync-lead">Run <code>tutor-sync</code> on your Obsidian vault so hints and explanations can cite your own notes.</p>
+          <p class="sync-lead">Run <code>tutor-sync</code> on your Obsidian vault so explanations can cite your own notes.</p>
           <div class="sync-actions">
             <button id="new-token" class="btn btn-secondary" type="button">Create sync token</button>
           </div>
@@ -105,7 +117,7 @@
       <div class="feature">
         <svg class="feature-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <h2>Explain from your notes</h2>
-        <p>Hints and explanations cite the notes you already wrote, so they sound like you.</p>
+        <p>Ask for an explanation and it cites the notes you already wrote, or says when they do not cover it.</p>
       </div>
       <div class="feature">
         <svg class="feature-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>

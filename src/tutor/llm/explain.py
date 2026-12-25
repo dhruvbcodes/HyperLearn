@@ -10,6 +10,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, Field
 
 from tutor.notes.repository import Hit
+from tutor.timing import stage
 from tutor.workflow.errors import TutorError
 
 logger = logging.getLogger("tutor.llm")
@@ -92,7 +93,8 @@ def render_notes(hits: list[Hit]) -> str:
 async def explain(query: str, hits: list[Hit], llm: LLM) -> Explanation:
     user = f"Question: {query}\n\n{render_notes(hits)}"
     try:
-        out = await llm.structured(SYSTEM_PROMPT, user, ExplanationOut)
+        with stage("llm"):
+            out = await llm.structured(SYSTEM_PROMPT, user, ExplanationOut)
     except Exception as exc:
         # Log the type only: exception text could echo prompt content.
         logger.warning("llm call failed: %s", type(exc).__name__)

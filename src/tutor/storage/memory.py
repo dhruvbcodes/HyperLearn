@@ -84,9 +84,9 @@ class InMemoryRepository:
     async def list_attempts(self, user_id: int) -> list[Attempt]:
         return [a for owner, a in self._attempts.values() if owner == user_id]
 
-    async def count_open_sessions(self, user_id: int) -> int:
+    async def count_open_sessions(self, user_id: int, since: datetime) -> int:
         return sum(
-            owner == user_id and s.status is SessionStatus.AWAITING_ANSWER
+            owner == user_id and s.status is SessionStatus.AWAITING_ANSWER and s.created_at > since
             for owner, s in self._sessions.values()
         )
 
@@ -108,6 +108,10 @@ class InMemoryRepository:
     async def due_reviews(self, user_id: int, now: datetime) -> list[Review]:
         due = (r for (owner, _), r in self._reviews.items() if owner == user_id and r.due_at <= now)
         return sorted(due, key=lambda r: r.due_at)
+
+    async def list_reviews(self, user_id: int) -> list[Review]:
+        mine = (r for (owner, _), r in self._reviews.items() if owner == user_id)
+        return sorted(mine, key=lambda r: r.due_at)
 
     async def upsert_github_user(self, github_id: int, login: str) -> int:
         user_id = self._github_ids.setdefault(github_id, len(self._github_ids) + 1)

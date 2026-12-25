@@ -12,6 +12,11 @@ class SessionNotFound(TutorError):
     message = "Session not found"
 
 
+class NoSampleTables(TutorError):
+    status_code = 404
+    message = "This question has no sample tables"
+
+
 class UnknownSkill(TutorError):
     status_code = 404
     message = "Unknown skill"
@@ -49,7 +54,7 @@ class RateLimited(TutorError):
 
 class TooManyOpenSessions(TutorError):
     status_code = 429
-    message = "Too many open sessions. Finish or answer one first."
+    message = "Too many unanswered questions today. Answer the current one or come back tomorrow."
 
 
 class LlmBudgetExhausted(TutorError):

@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Protocol
 from uuid import UUID, uuid4
@@ -25,7 +25,9 @@ from tutor.workflow.errors import (
     UnknownSkill,
 )
 
+# Counted over a day, so abandoned sessions never lock a learner out for good.
 MAX_OPEN_SESSIONS = 20
+OPEN_SESSION_WINDOW = timedelta(days=1)
 ANSWER_BUCKET = "answer"
 RATE_WINDOW_S = 60
 
@@ -84,13 +86,16 @@ class SessionService:
     async def start(self, user_id: int, skill: str | None = None) -> Session:
         """Create and save a session.
 
-        - No skill given: use the most overdue review's skill, else the catalog's first.
+        - No skill given (Suggested): the most overdue review's skill; else the first catalog
+          skill never attempted; else the skill whose review is due soonest. Reviews for
+          skills no longer in the catalog are ignored.
         - Unknown skill: raise UnknownSkill.
         - Candidates come from the question source (the catalog itself, or the MCP server
           with the catalog as fallback). Prefer one that has never been attempted. If all
           have been, reuse the one attempted longest ago.
         """
-        if await self.repo.count_open_sessions(user_id) >= MAX_OPEN_SESSIONS:
+        since = self.clock() - OPEN_SESSION_WINDOW
+        if await self.repo.count_open_sessions(user_id, since) >= MAX_OPEN_SESSIONS:
             raise TooManyOpenSessions
         await self.store.refresh_if_stale()
         if skill is None:
@@ -103,8 +108,17 @@ class SessionService:
         return session
 
     async def _default_skill(self, user_id: int) -> str:
-        due = await self.repo.due_reviews(user_id, self.clock())
-        return due[0].skill if due else self.catalog.skills()[0]
+        """Overdue first, then untouched, then soonest: nothing due must not mean one skill."""
+        skills = self.catalog.skills()
+        reviews = [r for r in await self.repo.list_reviews(user_id) if r.skill in skills]
+        soonest = min(reviews, key=lambda r: r.due_at, default=None)
+        if soonest is not None and soonest.due_at <= self.clock():
+            return soonest.skill
+        attempted = {a.skill for a in await self.repo.list_attempts(user_id)}
+        untouched = next((s for s in skills if s not in attempted), None)
+        if untouched is not None:
+            return untouched
+        return soonest.skill if soonest else skills[0]
 
     async def _pick_question(self, user_id: int, skill: str) -> Question:
         """Never-attempted question first, else the one attempted longest ago."""

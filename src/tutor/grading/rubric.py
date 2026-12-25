@@ -18,6 +18,7 @@ from tutor.grading.models import Verdict
 from tutor.llm.budget import LlmBudget
 from tutor.llm.explain import LLM
 from tutor.questions.catalog import Criterion, Question
+from tutor.timing import stage
 from tutor.workflow.errors import GradingUnavailable, LlmBudgetExhausted
 
 logger = logging.getLogger("tutor.grading")
@@ -214,10 +215,13 @@ class RubricGrader:
     async def _ask(self, llm: LLM, question: Question, text: str) -> RubricJudgement:
         tag = secrets.token_hex(8)  # unguessable, so the answer cannot close its own block
         try:
-            async with asyncio.timeout(self._timeout_s):
-                return await llm.structured(
-                    build_system(question, tag), build_user(question, text, tag), RubricJudgement
-                )
+            with stage("llm"):
+                async with asyncio.timeout(self._timeout_s):
+                    return await llm.structured(
+                        build_system(question, tag),
+                        build_user(question, text, tag),
+                        RubricJudgement,
+                    )
         except Exception as exc:
             # Log the type only: exception text could echo the learner's answer.
             logger.warning("rubric grading failed: %s", type(exc).__name__)

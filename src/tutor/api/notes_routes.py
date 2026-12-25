@@ -29,6 +29,7 @@ from tutor.notes.paths import (
 )
 from tutor.notes.repository import Hit, IncompleteSync, NotesRepository, SearchMode
 from tutor.retrieval.embeddings import Embedder
+from tutor.timing import stage
 from tutor.workflow.sessions import SessionService
 
 router = APIRouter()
@@ -141,8 +142,10 @@ async def find_hits(
     embedding = None
     if mode != "keyword":
         embedder: Embedder = request.app.state.embedder
-        embedding = (await embedder.embed([query]))[0]
-    return await notes.search(user_id, vault_id, query, embedding, k, mode)
+        with stage("embedding"):
+            embedding = (await embedder.embed([query]))[0]
+    with stage("retrieval"):
+        return await notes.search(user_id, vault_id, query, embedding, k, mode)
 
 
 @router.post("/vaults/{name}/sync/plan")
@@ -170,7 +173,8 @@ async def sync_files(
     vectors: list[list[float]] = []
     for start in range(0, len(flat), EMBED_BATCH):
         batch = [f"{c.heading}\n{c.content}" for _, c in flat[start : start + EMBED_BATCH]]
-        vectors += await embedder.embed(batch)
+        with stage("embedding"):
+            vectors += await embedder.embed(batch)
     cursor = 0
     for blob_hash, chunks in chunked.items():
         vectors_of_blob = vectors[cursor : cursor + len(chunks)]

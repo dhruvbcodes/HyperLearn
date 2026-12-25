@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 
 from fakes import Clock, FakeGrader, answer, hint
+from tutor.progress.scheduler import next_review
 from tutor.storage.memory import InMemoryRepository
 from tutor.storage.models import SessionStatus
 from tutor.workflow.errors import (
@@ -134,6 +135,13 @@ async def test_open_sessions_are_capped(service):
     with pytest.raises(TooManyOpenSessions):
         await service.start(USER, "ties")
     assert (await service.start(OTHER, "ties")).skill == "ties"
+
+
+async def test_abandoned_sessions_stop_counting_after_a_day(service, clock):
+    for _ in range(MAX_OPEN_SESSIONS):
+        await service.start(USER, "ties")
+    clock.now += timedelta(days=1)
+    assert (await service.start(USER, "ties")).skill == "ties"
 
 
 async def test_finishing_a_session_frees_an_open_slot(service):
@@ -266,3 +274,56 @@ async def test_session_keeps_its_pinned_version_after_the_catalog_bumps(catalog,
         USER, session.id, uuid4(), shown.id, shown.version, "right"
     )
     assert attempt.correct and attempt.question_version == 2  # graded against what was served
+
+
+# --- the suggested skill ---
+
+
+async def finish(service, skill=None, sql="right"):
+    """Start a session (Suggested unless a skill is given) and answer it."""
+    session = await service.start(USER, skill)
+    await answer(service, USER, session, sql)
+    return session.skill
+
+
+async def test_suggested_prefers_the_most_overdue_review(service, catalog, clock):
+    first, second = catalog.skills()[1:3]
+    start = clock()
+    await finish(service, first)  # due in 3 days
+    await finish(service, second, "wrong")  # due in 1 day, so overdue for longer
+    clock.now = start + timedelta(days=5)
+    assert (await service.start(USER)).skill == second
+
+
+async def test_suggested_picks_a_never_attempted_skill_when_nothing_is_due(service, catalog):
+    skills = catalog.skills()
+    await finish(service, skills[0])
+    await finish(service, skills[2])
+    assert (await service.start(USER)).skill == skills[1]
+
+
+async def test_suggested_picks_the_soonest_review_when_all_were_attempted(service, catalog, clock):
+    soonest = catalog.skills()[-1]
+    for skill in catalog.skills():
+        await finish(service, skill, "wrong" if skill == soonest else "right")
+    assert (await service.start(USER)).skill == soonest  # not due yet, but first in line
+
+
+async def test_suggested_ignores_reviews_for_skills_gone_from_the_catalog(service, catalog, clock):
+    old = next_review("retired-skill", None, correct=False, hints_used=0, now=clock())
+    service.repo._reviews[(USER, old.skill)] = old
+    clock.now += timedelta(days=30)
+    assert (await service.start(USER)).skill == catalog.skills()[0]
+    for skill in catalog.skills():
+        await finish(service, skill)
+    assert (await service.start(USER)).skill in catalog.skills()
+
+
+@pytest.mark.parametrize("step", [timedelta(0), timedelta(days=1)])
+async def test_repeated_suggested_sessions_visit_every_skill(service, catalog, clock, step):
+    service.answers_per_minute = 10_000
+    visited = set()
+    for _ in range(len(catalog.skills()) * 3):
+        visited.add(await finish(service))
+        clock.now += step
+    assert visited == set(catalog.skills())

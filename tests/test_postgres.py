@@ -11,6 +11,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from fakes import Clock, FakeGrader, answer, hint
+from tutor.progress.summary import summarize
 from tutor.questions.store import CatalogStore
 from tutor.storage import rate_limits
 from tutor.storage.migrate import MIGRATIONS_DIR, apply_migrations
@@ -331,6 +332,28 @@ async def test_open_sessions_are_counted_per_user(service, repo, alice, bob):
     first = await service.start(alice, "ties")
     await service.start(alice, "gaps")
     await service.start(bob, "ties")
-    assert await repo.count_open_sessions(alice) == 2
+    before = first.created_at - timedelta(seconds=1)
+    assert await repo.count_open_sessions(alice, before) == 2
     await answer(service, alice, first)
-    assert await repo.count_open_sessions(alice) == 1
+    assert await repo.count_open_sessions(alice, before) == 1
+    later = first.created_at + timedelta(days=1)
+    assert await repo.count_open_sessions(alice, later) == 0
+
+
+# --- progress ---
+
+
+async def test_reviews_are_listed_per_user(service, repo, alice, bob, clock):
+    await answer(service, alice, await service.start(alice, "ties"))
+    await answer(service, alice, await service.start(alice, "gaps"), "wrong")
+    await answer(service, bob, await service.start(bob, "partitions"))
+    assert [r.skill for r in await repo.list_reviews(alice)] == ["gaps", "ties"]  # soonest first
+    assert [r.skill for r in await repo.list_reviews(bob)] == ["partitions"]
+
+    attempts = await repo.list_attempts(alice)
+    reviews = await repo.list_reviews(alice)
+    rows = summarize(service.catalog.skills_by_topic(), attempts, reviews, clock())
+    by_skill = {row.skill: row for row in rows}
+    assert (by_skill["ties"].attempts, by_skill["ties"].independent) == (1, 1)
+    assert (by_skill["gaps"].attempts, by_skill["gaps"].independent) == (1, 0)
+    assert by_skill["partitions"].attempts == 0

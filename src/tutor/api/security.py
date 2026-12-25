@@ -9,6 +9,8 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from tutor.timing import request_id_var
+
 logger = logging.getLogger("tutor.access")
 SESSION_COOKIE = "hl_session"
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -128,6 +130,7 @@ class RequestContextMiddleware:
             return
 
         request_id = uuid4().hex
+        request_id_var.set(request_id)
         started = time.perf_counter()
         status = 500
         response_started = False

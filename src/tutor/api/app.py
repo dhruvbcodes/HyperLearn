@@ -33,6 +33,7 @@ from tutor.llm.budget import LlmBudget
 from tutor.llm.explain import groq_llm_factory
 from tutor.notes.repository import NotesRepository
 from tutor.questions.catalog import Catalog
+from tutor.questions.labels import skill_label, topic_label
 from tutor.questions.mcp_server import McpGateway
 from tutor.questions.sources.base import FallbackQuestionSource, LocalQuestionSource, QuestionSource
 from tutor.questions.sources.mcp_source import McpQuestionSource
@@ -175,6 +176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(dev_router)
     app.mount("/static", StaticFiles(directory=UI_DIR / "static"), name="static")
     templates = Jinja2Templates(directory=UI_DIR / "templates")
+    templates.env.globals.update(topic_label=topic_label, skill_label=skill_label)
     app.include_router(build_demo_router(settings.fixtures_dir, templates, settings.demo_key))
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)

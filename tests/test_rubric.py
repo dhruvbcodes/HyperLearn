@@ -308,7 +308,7 @@ def test_api_without_llm_returns_503_and_records_nothing(api):
 
 def test_index_groups_skills_by_topic(api):
     page = api.get("/").text
-    assert '<optgroup label="rag-system-design">' in page
+    assert '<optgroup label="RAG system design">' in page
     assert '<option value="rag-grounding">' in page
 
 

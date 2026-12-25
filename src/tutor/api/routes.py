@@ -1,5 +1,6 @@
 """Thin handlers: validate, call the service, shape the response."""
 
+import asyncio
 from dataclasses import asdict
 from typing import Annotated
 from uuid import UUID
@@ -11,11 +12,19 @@ from tutor.api.limits import enforce
 from tutor.api.schemas import (
     EventRequest,
     EventResponse,
+    ProgressResponse,
     ReviewResponse,
     SessionResponse,
+    SkillProgressResponse,
     StartSessionRequest,
+    TableResponse,
+    TablesResponse,
 )
+from tutor.progress.summary import summarize
+from tutor.questions.labels import skill_label, topic_label
+from tutor.questions.tables import VISIBLE_DATASET, sample_tables
 from tutor.storage.models import Session, SessionStatus
+from tutor.workflow.errors import NoSampleTables
 from tutor.workflow.events import Event
 from tutor.workflow.runner import TutorWorkflow
 from tutor.workflow.sessions import SessionService
@@ -72,6 +81,20 @@ async def get_session(session_id: UUID, user: CurrentUser, service: Service) -> 
     return await to_response(service, await service.get(user.id, session_id))
 
 
+@router.get("/sessions/{session_id}/tables")
+async def session_tables(session_id: UUID, user: CurrentUser, service: Service) -> TablesResponse:
+    """Tied to a session, so the bank cannot be walked beyond what the learner was served."""
+    session = await service.get(user.id, session_id)
+    question = await service.question(session.question_id)
+    if question.grader_type != "sql":
+        raise NoSampleTables
+    if VISIBLE_DATASET not in question.datasets:
+        return TablesResponse(tables=[])
+    sql = service.catalog.dataset_sql(VISIBLE_DATASET)
+    tables = await asyncio.to_thread(sample_tables, sql)
+    return TablesResponse(tables=[TableResponse(**asdict(table)) for table in tables])
+
+
 @router.post("/sessions/{session_id}/events")
 async def post_event(
     session_id: UUID, body: EventRequest, user: CurrentUser, service: Service, workflow: Workflow
@@ -93,3 +116,21 @@ async def post_event(
 async def reviews_today(user: CurrentUser, service: Service) -> list[ReviewResponse]:
     due = await service.repo.due_reviews(user.id, service.clock())
     return [ReviewResponse(**asdict(review)) for review in due]
+
+
+@router.get("/progress")
+async def progress(user: CurrentUser, service: Service) -> ProgressResponse:
+    await service.store.refresh_if_stale()
+    rows = summarize(
+        service.catalog.skills_by_topic(),
+        await service.repo.list_attempts(user.id),
+        await service.repo.list_reviews(user.id),
+        service.clock(),
+    )
+    skills = [
+        SkillProgressResponse(
+            **asdict(row), label=skill_label(row.skill), topic_label=topic_label(row.topic)
+        )
+        for row in rows
+    ]
+    return ProgressResponse(skills=skills, due_count=sum(row.due for row in rows))

@@ -3,7 +3,7 @@
 An adaptive tutor that uses your own Obsidian notes. It serves practice questions, gives hints, grades answers, explains them from your notes with citations, and brings a skill back later with a fresh question.
 
 Two tracks:
-- **SQL window functions.** Your query runs in a sandbox and is checked against hidden test data.
+- **SQL window functions.** 20 questions on ties, partitions, gaps, frames and offsets. You see sample tables; your query runs in a sandbox and is also checked against hidden test data.
 - **RAG system design.** Written answers are graded against a rubric. The model rates each criterion, and code computes the score and checks that each quote really comes from your answer.
 
 Live demo: https://hyperlearn-eight.vercel.app (sign in with GitHub)
@@ -23,7 +23,8 @@ GitHub Actions ── Playwright importer ──▶ catalog
 - **Grading** runs each query in a separate process with no environment. A read-only allowlist, time and memory limits, and row and value caps apply. Datasets are graded concurrently.
 - **Notes** are synced by content hash. A re-sync uploads only changed files, and the live index is swapped in one transaction, so a failed sync leaves the previous index in place.
 - **Search** fuses Postgres full-text and vector rankings with reciprocal rank fusion. Results are always filtered to your own notes before ranking.
-- **Review scheduling:** a wrong or hinted answer comes back sooner; an independent correct answer doubles the interval (3 to 60 days).
+- **Review scheduling:** a wrong or hinted answer comes back sooner; an independent correct answer doubles the interval (3 to 60 days). "Suggested" picks an overdue skill first, then one you have not tried, then the one due soonest.
+- **Logs** record the request ID, stage and latency for grading, retrieval and model calls, never notes or answers.
 - **Security:** GitHub OAuth, signed HTTP-only cookies, Origin checks on cookie writes, hashed API tokens, strict CSP, request size limits, and notes and answers treated as untrusted model input.
 
 ## Run locally
