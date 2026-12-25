@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from tutor.questions.catalog import Catalog, Question
 
-SQL_SKILLS = ["gaps", "partitions", "ties"]
+SQL_SKILLS = ["frames", "gaps", "offsets", "partitions", "ties"]
 RAG_SKILLS = ["rag-chunking", "rag-evaluation", "rag-grounding", "rag-retrieval"]
 
 
@@ -33,9 +33,15 @@ def rubric_item(**changes):
     return item | changes
 
 
-def test_two_questions_per_sql_skill(catalog):
+def test_four_questions_per_sql_skill(catalog):
     assert sorted({q.skill for q in sql_questions(catalog)}) == SQL_SKILLS
-    assert all(len(catalog.by_skill(skill)) == 2 for skill in SQL_SKILLS)
+    assert all(len(catalog.by_skill(skill)) == 4 for skill in SQL_SKILLS)
+
+
+def test_each_sql_skill_mixes_difficulties(catalog):
+    for skill in SQL_SKILLS:
+        levels = {q.difficulty for q in catalog.by_skill(skill)}
+        assert levels <= {"easy", "medium", "hard"} and len(levels) >= 2, skill
 
 
 def test_rag_track_has_one_rubric_question_per_skill(catalog):
@@ -47,6 +53,13 @@ def test_rag_track_has_one_rubric_question_per_skill(catalog):
 
 def test_topics_group_skills(catalog):
     assert catalog.topics() == ["sql-window-functions", "rag-system-design"]
+    assert catalog.skills_by_topic()["sql-window-functions"] == [
+        "ties",
+        "partitions",
+        "gaps",
+        "frames",
+        "offsets",
+    ]
     assert catalog.skills_by_topic()["rag-system-design"] == [
         "rag-chunking",
         "rag-retrieval",

@@ -126,7 +126,11 @@ def mcp_source(app, **kwargs) -> McpQuestionSource:
 
 async def test_mcp_source_returns_skill_candidates(app):
     ids = await mcp_source(app).candidates("sql-window-functions", "ties")
-    assert ids == ["ties-dense-rank", "ties-rank-skips"]
+    assert ids == bundled_ids(app, "ties")
+
+
+def bundled_ids(app, skill):
+    return [q.id for q in app.state.service.catalog.by_skill(skill)]
 
 
 class Down:
@@ -137,7 +141,7 @@ class Down:
 async def test_fallback_uses_local_when_primary_fails(app):
     source = FallbackQuestionSource(Down(), LocalQuestionSource(app.state.service.store))
     ids = await source.candidates("sql-window-functions", "ties")
-    assert ids == ["ties-dense-rank", "ties-rank-skips"]
+    assert ids == bundled_ids(app, "ties")
 
 
 def stuck_http(headers: dict[str, str]) -> httpx2.AsyncClient:
@@ -154,10 +158,8 @@ async def test_hanging_mcp_server_times_out_and_falls_back(app):
         await primary.candidates("sql-window-functions", "gaps")
     source = FallbackQuestionSource(primary, LocalQuestionSource(app.state.service.store))
     started = asyncio.get_running_loop().time()
-    assert await source.candidates("sql-window-functions", "gaps") == [
-        "gaps-days-since-login",
-        "gaps-login-streaks",
-    ]
+    ids = await source.candidates("sql-window-functions", "gaps")
+    assert ids == bundled_ids(app, "gaps")
     assert asyncio.get_running_loop().time() - started < 2
 
 

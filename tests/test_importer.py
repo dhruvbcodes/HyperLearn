@@ -15,6 +15,7 @@ from tutor.config import PROJECT_ROOT, Settings
 from tutor.grading.runner import SandboxRunner
 from tutor.grading.service import SqlGrader
 from tutor.questions import importer
+from tutor.questions.catalog import Catalog
 from tutor.questions.importer import ImportFailed, run_import
 from tutor.questions.sources.playwright_demo import PROVIDER
 from tutor.questions.sources.scraped import ImportedQuestion
@@ -225,8 +226,10 @@ async def repo(db_url):
 
 async def test_store_serves_and_grades_an_imported_question(settings, repo, catalog):
     await run_import(scraper_of(imported()), SOURCE_URL, settings)
-    store = CatalogStore(catalog, PostgresImportedQuestions(repo))
-    grader = SqlGrader(catalog, SandboxRunner(timeout_s=5, concurrency=2))
+    # Leave the bundled bank without "frames", so the import is that skill's only question.
+    bundled = Catalog([q for q in catalog.all() if q.skill != "frames"], catalog.datasets)
+    store = CatalogStore(bundled, PostgresImportedQuestions(repo))
+    grader = SqlGrader(bundled, SandboxRunner(timeout_s=5, concurrency=2))
     service = SessionService(store, repo, grader, Clock())
     user_id = await repo.upsert_github_user(1, "learner")
 

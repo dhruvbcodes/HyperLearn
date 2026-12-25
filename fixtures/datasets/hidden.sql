@@ -13,3 +13,9 @@ INSERT INTO sales (rep, sale_date, amount) VALUES
 INSERT INTO logins (user_id, login_date) VALUES
   (7, '2025-12-31'), (7, '2026-01-01'), (7, '2026-01-04'),
   (8, '2026-01-10'), (9, '2026-04-02'), (9, '2026-04-01'), (9, '2026-04-04');
+-- A user whose date falls between another user's logins: exposes a missing per-user split.
+INSERT INTO logins (user_id, login_date) VALUES (6, '2026-01-02');
+-- Shares a date with user 7's streak: exposes row numbers that run across users.
+INSERT INTO logins (user_id, login_date) VALUES (8, '2025-12-31');
+-- Gives Legal a median of 82.5: exposes integer division.
+INSERT INTO employees (name, department, salary) VALUES ('Quin', 'Legal', 80);

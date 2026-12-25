@@ -108,6 +108,258 @@
     "reference_sql": "SELECT user_id, MIN(login_date) AS streak_start, MAX(login_date) AS streak_end, COUNT(*) AS days FROM (SELECT user_id, login_date, julianday(login_date) - ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY login_date) AS grp FROM logins) GROUP BY user_id, grp ORDER BY user_id, streak_start"
   },
   {
+    "id": "ties-top-three-places",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "ties",
+    "difficulty": "medium",
+    "prompt": "Find the employees in the top three places by salary, competition style: you are in if fewer than three employees earn strictly more than you. Tied employees share a place and use up the places after it, so more than three people may qualify. Return name, salary, ordered by salary (highest first), then name.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "Two people tied for first leave no second place. Which numbering behaves like that?",
+      "RANK() OVER (ORDER BY salary DESC) in a subquery, then filter on it."
+    ],
+    "reference_sql": "SELECT name, salary FROM (SELECT name, salary, RANK() OVER (ORDER BY salary DESC) AS place FROM employees) WHERE place <= 3 ORDER BY salary DESC, name"
+  },
+  {
+    "id": "ties-last-position",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "ties",
+    "difficulty": "hard",
+    "prompt": "Give every employee a position equal to the number of employees who earn at least as much as they do, themselves included. Tied employees therefore all get the last place their group occupies: two people tied for the top salary both get 2. Return name, salary, position, ordered by position then name.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "You are counting a set of rows that grows as salary falls, and tied rows must all see the same set.",
+      "COUNT(*) OVER (ORDER BY salary DESC): the default frame includes every tied row."
+    ],
+    "reference_sql": "SELECT name, salary, COUNT(*) OVER (ORDER BY salary DESC) AS position FROM employees ORDER BY position, name"
+  },
+  {
+    "id": "partition-department-average",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "partitions",
+    "difficulty": "easy",
+    "prompt": "Show every employee next to their department's average salary. Return name, department, salary, department_average (rounded to 1 decimal), ordered by department then name.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "Every employee stays in the result, so the rows must not be collapsed into one per department.",
+      "AVG(salary) OVER (PARTITION BY department)"
+    ],
+    "reference_sql": "SELECT name, department, salary, ROUND(AVG(salary) OVER (PARTITION BY department), 1) AS department_average FROM employees ORDER BY department, name"
+  },
+  {
+    "id": "partition-median-salary",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "partitions",
+    "difficulty": "hard",
+    "prompt": "Find the median salary of each department. Sort the department's salaries, counting every employee (equal salaries too): the median is the middle one, or the average of the two middle ones when the number of employees is even. Return department, median_salary (rounded to 1 decimal, never truncated to a whole number), ordered by department.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "The middle is found by comparing each row's position with the size of its department.",
+      "ROW_NUMBER() and COUNT(*) OVER (PARTITION BY department), then average the positions (n + 1) / 2 and (n + 2) / 2."
+    ],
+    "reference_sql": "SELECT department, ROUND(AVG(salary), 1) AS median_salary FROM (SELECT department, salary, ROW_NUMBER() OVER (PARTITION BY department ORDER BY salary) AS pos, COUNT(*) OVER (PARTITION BY department) AS n FROM employees) WHERE pos IN ((n + 1) / 2, (n + 2) / 2) GROUP BY department ORDER BY department"
+  },
+  {
+    "id": "gaps-back-next-day",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "gaps",
+    "difficulty": "easy",
+    "prompt": "For every login, say whether the same user also logged in on the very next calendar day. Return user_id, login_date, came_back_next_day (1 if they did, otherwise 0, including for a user's last login), ordered by user_id then login_date. Each user logs in at most once per date.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "Look at the same user's following row and measure how far away it is.",
+      "LEAD(login_date) OVER (PARTITION BY user_id ORDER BY login_date), compared with date(login_date, '+1 day') inside a CASE."
+    ],
+    "reference_sql": "SELECT user_id, login_date, CASE WHEN LEAD(login_date) OVER (PARTITION BY user_id ORDER BY login_date) = date(login_date, '+1 day') THEN 1 ELSE 0 END AS came_back_next_day FROM logins ORDER BY user_id, login_date"
+  },
+  {
+    "id": "gaps-visits",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "gaps",
+    "difficulty": "hard",
+    "prompt": "Group each user's logins into visits. A login belongs to the same visit as that user's previous login when it is at most 2 days after it (so one missed day is allowed); otherwise it starts a new visit. Return user_id, visit_start, visit_end, logins (the number of logins in the visit), ordered by user_id then visit_start. Each user logs in at most once per date.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "First mark the rows where a new visit begins, then think about how to number the visits from those marks.",
+      "Flag a start with LAG(login_date), take a running SUM of the flag per user, then GROUP BY user and that sum."
+    ],
+    "reference_sql": "SELECT user_id, MIN(login_date) AS visit_start, MAX(login_date) AS visit_end, COUNT(*) AS logins FROM (SELECT user_id, login_date, SUM(is_start) OVER (PARTITION BY user_id ORDER BY login_date) AS visit FROM (SELECT user_id, login_date, CASE WHEN julianday(login_date) - julianday(LAG(login_date) OVER (PARTITION BY user_id ORDER BY login_date)) <= 2 THEN 0 ELSE 1 END AS is_start FROM logins)) GROUP BY user_id, visit ORDER BY user_id, visit_start"
+  },
+  {
+    "id": "frames-share-of-total",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "frames",
+    "difficulty": "easy",
+    "prompt": "Show what share of all sales each sale represents. Return rep, sale_date, amount, pct_of_total (the amount as a percentage of the total of every sale by every rep, rounded to 1 decimal, computed with decimals rather than integer division), ordered by sale_date. No two sales share a date.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "Each row needs the grand total beside it, without collapsing the rows.",
+      "SUM(amount) OVER () with nothing inside the parentheses; multiply by 100.0."
+    ],
+    "reference_sql": "SELECT rep, sale_date, amount, ROUND(amount * 100.0 / SUM(amount) OVER (), 1) AS pct_of_total FROM sales ORDER BY sale_date"
+  },
+  {
+    "id": "frames-centred-average",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "frames",
+    "difficulty": "medium",
+    "prompt": "Smooth the company-wide sales series. Taking all sales in date order regardless of rep, return sale_date, amount, smoothed (the average of the sale just before, this sale and the sale just after, using only those that exist, rounded to 2 decimals), ordered by sale_date. No two sales share a date.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "The set of rows being averaged slides along and reaches both backwards and forwards.",
+      "AVG(amount) OVER (ORDER BY sale_date ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)"
+    ],
+    "reference_sql": "SELECT sale_date, amount, ROUND(AVG(amount) OVER (ORDER BY sale_date ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING), 2) AS smoothed FROM sales ORDER BY sale_date"
+  },
+  {
+    "id": "frames-first-and-latest",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "frames",
+    "difficulty": "medium",
+    "prompt": "Next to every sale, show that rep's opening and most recent figures. Return rep, sale_date, amount, first_amount (the amount of the rep's earliest sale), latest_amount (the amount of the rep's last sale by date, on every one of the rep's rows), ordered by rep then sale_date. Each rep has at most one sale per date.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "By default an ordered window stops at the current row, which hides what comes later.",
+      "FIRST_VALUE and LAST_VALUE with ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING."
+    ],
+    "reference_sql": "SELECT rep, sale_date, amount, FIRST_VALUE(amount) OVER w AS first_amount, LAST_VALUE(amount) OVER w AS latest_amount FROM sales WINDOW w AS (PARTITION BY rep ORDER BY sale_date ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) ORDER BY rep, sale_date"
+  },
+  {
+    "id": "frames-seven-day-total",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "frames",
+    "difficulty": "hard",
+    "prompt": "For every sale, total the company's sales over the week ending that day. Return sale_date, rep, amount, week_total (the sum of all reps' amounts dated from 6 calendar days before this sale's date up to and including it), ordered by sale_date. No two sales share a date, and there are days with no sales.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "A fixed number of rows is not a fixed number of days.",
+      "SUM(amount) OVER (ORDER BY julianday(sale_date) RANGE BETWEEN 6 PRECEDING AND CURRENT ROW)"
+    ],
+    "reference_sql": "SELECT sale_date, rep, amount, SUM(amount) OVER (ORDER BY julianday(sale_date) RANGE BETWEEN 6 PRECEDING AND CURRENT ROW) AS week_total FROM sales ORDER BY sale_date"
+  },
+  {
+    "id": "offsets-sale-change",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "offsets",
+    "difficulty": "easy",
+    "prompt": "Show how each sale compares with the same rep's previous one. Return rep, sale_date, amount, change (this amount minus the amount of the rep's previous sale by date; negative when it fell, NULL for the rep's first sale), ordered by rep then sale_date. Each rep has at most one sale per date.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "Each row needs a value taken from the row before it, within the same rep.",
+      "amount - LAG(amount) OVER (PARTITION BY rep ORDER BY sale_date)"
+    ],
+    "reference_sql": "SELECT rep, sale_date, amount, amount - LAG(amount) OVER (PARTITION BY rep ORDER BY sale_date) AS change FROM sales ORDER BY rep, sale_date"
+  },
+  {
+    "id": "offsets-two-logins-back",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "offsets",
+    "difficulty": "easy",
+    "prompt": "For every login, show the same user's two earlier logins. Return user_id, login_date, previous_login, login_before_that (the one before previous_login), with NULL where no such login exists, ordered by user_id then login_date. Each user logs in at most once per date.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "You can reach back further than one row.",
+      "LAG(login_date, 1) and LAG(login_date, 2), both partitioned by user_id."
+    ],
+    "reference_sql": "SELECT user_id, login_date, LAG(login_date) OVER w AS previous_login, LAG(login_date, 2) OVER w AS login_before_that FROM logins WINDOW w AS (PARTITION BY user_id ORDER BY login_date) ORDER BY user_id, login_date"
+  },
+  {
+    "id": "offsets-next-sale-handover",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "offsets",
+    "difficulty": "medium",
+    "prompt": "Follow the company-wide order of sales. For each sale, show who made the next one and how long it took. Return sale_date, rep, next_rep, days_until_next (a whole number of days), with NULL in the last two columns for the latest sale, ordered by sale_date. No two sales share a date.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "You need two values from the following row, and the sequence does not restart for each rep.",
+      "LEAD(rep) and LEAD(sale_date) OVER (ORDER BY sale_date), with julianday() for the difference and CAST to INTEGER."
+    ],
+    "reference_sql": "SELECT sale_date, rep, LEAD(rep) OVER (ORDER BY sale_date) AS next_rep, CAST(julianday(LEAD(sale_date) OVER (ORDER BY sale_date)) - julianday(sale_date) AS INTEGER) AS days_until_next FROM sales ORDER BY sale_date"
+  },
+  {
+    "id": "offsets-next-higher-salary",
+    "version": 1,
+    "topic": "sql-window-functions",
+    "skill": "offsets",
+    "difficulty": "hard",
+    "prompt": "For each employee, show the next pay step above them in their own department. Return name, department, salary, next_higher_salary (the smallest salary in the department that is strictly greater than theirs; NULL if there is none; tied employees get the same value), ordered by department, salary (highest first), then name.\n\nTables: employees(id, name, department, salary), sales(id, rep, sale_date, amount), logins(user_id, login_date). Dates are 'YYYY-MM-DD' text.",
+    "ordered": true,
+    "datasets": [
+      "visible",
+      "hidden"
+    ],
+    "hints": [
+      "The neighbouring row is not always a higher salary: think about what ties do.",
+      "Reduce to DISTINCT department and salary, apply LAG ordered by salary descending, then join back to the employees."
+    ],
+    "reference_sql": "SELECT e.name, e.department, e.salary, s.next_higher_salary FROM employees e JOIN (SELECT department, salary, LAG(salary) OVER (PARTITION BY department ORDER BY salary DESC) AS next_higher_salary FROM (SELECT DISTINCT department, salary FROM employees)) s ON s.department = e.department AND s.salary = e.salary ORDER BY e.department, e.salary DESC, e.name"
+  },
+  {
     "id": "rag-chunking-runbooks",
     "version": 1,
     "topic": "rag-system-design",
