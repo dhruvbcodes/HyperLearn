@@ -236,7 +236,7 @@ async def test_store_serves_and_grades_an_imported_question(settings, repo, cata
     session = await service.start(user_id, "frames")  # a skill only the import provides
     assert session.question_id == f"{PROVIDER}:demo-moving-average"
     assert "frames" in store.current.skills()
-    public = (await service.question(session.question_id)).public()
+    public = (await service.question(user_id, session.question_id)).public()
     assert (public.source_url, public.license) == (SOURCE_URL, DEMO["license"])
 
     reference = store.current.get(session.question_id).reference_sql
@@ -261,5 +261,5 @@ async def test_another_instance_loads_an_import_it_has_not_seen(settings, repo, 
     grader = SqlGrader(catalog, SandboxRunner(timeout_s=5, concurrency=2))
     service = SessionService(store, repo, grader)
     now[0] += 6  # past the forced-reload gap, still inside the normal TTL
-    question = await service.question(f"{PROVIDER}:demo-next-login")  # a session points at it
+    question = await service.question(1, f"{PROVIDER}:demo-next-login")  # a session points at it
     assert question.version == 1

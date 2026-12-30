@@ -62,6 +62,14 @@ class LlmBudgetExhausted(TutorError):
     message = "The daily AI budget is used up. Try again tomorrow."
 
 
+class UserLlmBudgetExhausted(TutorError):
+    """One user's share of the shared key. Not a subclass of LlmBudgetExhausted: stored graph
+    errors are rebuilt from direct TutorError subclasses only."""
+
+    status_code = 503
+    message = "You have used all your AI calls for today. Try again tomorrow."
+
+
 class LoginUnavailable(TutorError):
     status_code = 503
     message = "Login is not configured"

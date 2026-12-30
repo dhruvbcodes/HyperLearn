@@ -34,6 +34,7 @@ from tutor.api.app import create_app  # noqa: E402
 from tutor.api.auth import hash_token  # noqa: E402
 from tutor.config import PROJECT_ROOT, Settings  # noqa: E402
 from tutor.grading.rubric import RubricGrader  # noqa: E402
+from tutor.llm.access import LlmAccess
 from tutor.llm.explain import groq_llm_factory  # noqa: E402
 from tutor.notes.chunking import chunk_markdown  # noqa: E402
 from tutor.notes.paths import content_hash  # noqa: E402
@@ -137,13 +138,13 @@ async def run_retrieval(database_url: str) -> dict[str, Any]:
 async def run_grading(api_key: str, settings: Settings) -> dict[str, Any]:
     catalog = Catalog.load(settings.fixtures_dir)
     factory = groq_llm_factory(api_key, settings.groq_model, settings.llm_timeout_s)
-    grader = RubricGrader(factory, settings.llm_timeout_s + 5)
+    grader = RubricGrader(LlmAccess(factory), settings.llm_timeout_s + 5)
     slots = asyncio.Semaphore(GRADING_CONCURRENCY)
     labelled = load_jsonl("rubric_labels.jsonl")
 
     async def grade(item: dict[str, Any]) -> Any:
         async with slots:
-            return await grader.grade(catalog.get(item["question_id"]), item["answer"])
+            return await grader.grade(catalog.get(item["question_id"]), item["answer"], 0)
 
     verdicts = await asyncio.gather(*(grade(i) for i in labelled), return_exceptions=True)
     return summarise_grading(labelled, verdicts, settings.groq_model)

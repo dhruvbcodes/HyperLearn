@@ -3,6 +3,7 @@
 TOPIC_LABELS = {
     "sql-window-functions": "SQL window functions",
     "rag-system-design": "RAG system design",
+    "my-notes": "From your notes",
 }
 
 SKILL_LABELS = {

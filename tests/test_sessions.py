@@ -95,10 +95,10 @@ class BlockedGrader:
         self.started = asyncio.Event()
         self.release = asyncio.Event()
 
-    async def grade(self, question, answer):
+    async def grade(self, question, answer, user_id):
         self.started.set()
         await self.release.wait()
-        return await FakeGrader().grade(question, answer)
+        return await FakeGrader().grade(question, answer, user_id)
 
 
 async def test_session_is_not_locked_while_grading(catalog, clock):
@@ -117,7 +117,7 @@ async def test_session_is_not_locked_while_grading(catalog, clock):
 
 async def test_rate_limit_counts_answers_started_even_when_grading_fails(catalog, clock):
     class Failing:
-        async def grade(self, question, answer):
+        async def grade(self, question, answer, user_id):
             raise GradingUnavailable
 
     service = SessionService(catalog, InMemoryRepository(), Failing(), clock, answers_per_minute=2)
@@ -268,7 +268,7 @@ async def test_session_keeps_its_pinned_version_after_the_catalog_bumps(catalog,
     await store.refresh_if_stale()
     assert store.current.get("imp:b").version == 2
 
-    shown = (await to_response(service, session)).question
+    shown = (await to_response(service, USER, session)).question
     assert (shown.version, shown.prompt) == (1, "newer")  # newest content, the session's version
     attempt = await service.submit_answer(
         USER, session.id, uuid4(), shown.id, shown.version, "right"

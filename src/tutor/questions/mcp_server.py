@@ -45,7 +45,10 @@ def build_mcp_server(store: CatalogStore) -> MCPServer:
             for q in store.current.all()
             if q.topic == topic and (difficulty is None or q.difficulty == difficulty)
         ]
-        return [q.public().model_dump(mode="json") for q in matches[: clamp(limit)]]
+        return [
+            q.public().model_dump(mode="json", exclude={"source_note"})  # catalog only here
+            for q in matches[: clamp(limit)]
+        ]
 
     return server
 

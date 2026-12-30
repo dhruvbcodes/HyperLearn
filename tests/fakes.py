@@ -9,7 +9,7 @@ class FakeGrader:
     def __init__(self):
         self.calls = 0
 
-    async def grade(self, question, sql):
+    async def grade(self, question, sql, user_id):
         self.calls += 1
         await asyncio.sleep(0.01)  # a real await, so races can happen
         details = {"score": 1.0, "criteria": []} if sql == "details" else None

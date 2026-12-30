@@ -35,6 +35,7 @@ class PublicQuestion(QuestionHead):
     """The only question fields that may leave the server."""
 
     criteria: list[str] = Field(default_factory=list)  # what a rubric answer is assessed on
+    source_note: str | None = None  # path of the learner's note a generated question came from
 
 
 class Question(QuestionHead):

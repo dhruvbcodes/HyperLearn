@@ -8,18 +8,17 @@ import asyncio
 import logging
 import re
 import secrets
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from tutor.grading.models import Verdict
-from tutor.llm.budget import LlmBudget
+from tutor.llm.access import LlmAccess
 from tutor.llm.explain import LLM
 from tutor.questions.catalog import Criterion, Question
 from tutor.timing import stage
-from tutor.workflow.errors import GradingUnavailable, LlmBudgetExhausted
+from tutor.workflow.errors import GradingUnavailable, UserLlmBudgetExhausted
 
 logger = logging.getLogger("tutor.grading")
 
@@ -180,37 +179,22 @@ def details_of(items: list[Assessed]) -> dict[str, Any]:
 
 
 class RubricGrader:
-    def __init__(
-        self,
-        llm_factory: Callable[[], LLM | None],
-        timeout_s: float = 30.0,
-        budget: LlmBudget | None = None,
-    ) -> None:
-        self._llm_factory = llm_factory
+    def __init__(self, access: LlmAccess, timeout_s: float = 30.0) -> None:
+        self._access = access
         self._timeout_s = timeout_s
-        self._budget = budget
 
-    async def grade(self, question: Question, answer: str) -> Verdict:
+    async def grade(self, question: Question, answer: str, user_id: int) -> Verdict:
         text = answer.strip()
         if len(text) < MIN_ANSWER_CHARS:
             return Verdict(False, "Answer too short to assess")
         if len(text) > MAX_ANSWER_CHARS:
             return Verdict(False, f"Answer is longer than {MAX_ANSWER_CHARS} characters")
-        llm = self._llm_factory()
+        llm = await self._access.for_user(user_id)
         if llm is None:
             raise GradingUnavailable
-        await self._spend_budget()
         judged = await self._ask(llm, question, text)
         items = assess(question.rubric, judged, text)
         return Verdict(passed(items), render_feedback(items), details_of(items))
-
-    async def _spend_budget(self) -> None:
-        if self._budget is None:
-            return
-        try:
-            await self._budget.spend()
-        except LlmBudgetExhausted:
-            raise GradingUnavailable from None
 
     async def _ask(self, llm: LLM, question: Question, text: str) -> RubricJudgement:
         tag = secrets.token_hex(8)  # unguessable, so the answer cannot close its own block
@@ -222,6 +206,8 @@ class RubricGrader:
                         build_user(question, text, tag),
                         RubricJudgement,
                     )
+        except UserLlmBudgetExhausted:
+            raise  # the learner's own cap: say so rather than "unavailable"
         except Exception as exc:
             # Log the type only: exception text could echo the learner's answer.
             logger.warning("rubric grading failed: %s", type(exc).__name__)

@@ -30,7 +30,7 @@
       <canvas id="hero-shader" aria-hidden="true"></canvas>
       <div class="container hero-inner">
         <h1>Learn window functions by writing them.</h1>
-        <p class="hero-sub">Practise SQL and RAG design with step-by-step hints, explanations that can cite your own Obsidian notes, and review on a schedule.</p>
+        <p class="hero-sub">Practise SQL and RAG design with step-by-step hints, explanations that can cite your own Obsidian notes, and review on a schedule. Notes on any other subject can become practice questions too.</p>
         <p class="hero-cta"><a class="btn btn-primary btn-large" href="/auth/login">Start learning</a></p>
       </div>
     </section>
@@ -54,6 +54,10 @@
         </div>
 
         <section id="session" class="panel" aria-label="Practice session" hidden>
+          <div id="source" class="source" hidden>
+            <p id="source-note"></p>
+            <p id="source-changed" class="source-changed" hidden>This note has changed since the question was written.</p>
+          </div>
           <p id="prompt"></p>
           <ul id="criteria" class="checklist" hidden></ul>
           <details id="tables" hidden>
@@ -91,6 +95,21 @@
           <div id="progress-list"></div>
         </section>
 
+        <section id="decks" class="decks" aria-labelledby="decks-title" hidden>
+          <h2 id="decks-title">Questions from your notes</h2>
+          <p class="section-lead">Pick a folder or type a topic, on any subject. The note text used to write the questions is sent to Groq.</p>
+          <p id="decks-empty" class="decks-empty" hidden>Sync your notes first, using the steps below. Then you can make questions from them.</p>
+          <form id="deck-form" class="deck-form" hidden>
+            <div class="select-wrap"><select id="deck-vault" class="select" aria-label="Vault"></select></div>
+            <div class="select-wrap deck-folder"><select id="deck-folder" class="select" aria-label="Folder"></select></div>
+            <span class="deck-or">or</span>
+            <input id="deck-topic" class="field" type="text" maxlength="200" placeholder="Type a topic" aria-label="Topic" autocomplete="off">
+            <button id="make-deck" class="btn btn-primary" type="submit">Make questions</button>
+          </form>
+          <p id="deck-status" class="status" role="status" aria-live="polite"></p>
+          <ul id="deck-list" class="deck-list"></ul>
+        </section>
+
         <section class="sync" aria-labelledby="sync-title">
           <h2 id="sync-title">Sync your notes</h2>
           <p class="sync-lead">Run <code>tutor-sync</code> on your Obsidian vault so explanations can cite your own notes.</p>
@@ -105,7 +124,7 @@
           <ul id="token-list" class="token-list"></ul>
         </section>
       </div>
-      <p id="message" role="status" aria-live="polite"></p>
+      <p id="message" class="status" role="status" aria-live="polite"></p>
     </main>
 
     <section class="landing container" aria-label="What HyperLearn does">

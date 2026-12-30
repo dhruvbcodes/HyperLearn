@@ -6,6 +6,8 @@ Two tracks:
 - **SQL window functions.** 20 questions on ties, partitions, gaps, frames and offsets. You see sample tables; your query runs in a sandbox and is also checked against hidden test data.
 - **RAG system design.** Written answers are graded against a rubric. The model rates each criterion, and code computes the score and checks that each quote really comes from your answer.
 
+Any other subject can be practised too, from your own notes (see below).
+
 Live demo: https://hyperlearn-eight.vercel.app (sign in with GitHub)
 
 ## How it works
@@ -14,7 +16,7 @@ Live demo: https://hyperlearn-eight.vercel.app (sign in with GitHub)
 Obsidian folder ──tutor-sync──▶ FastAPI ──▶ Postgres + pgvector (Neon)
                                   │  ├─ LangGraph session workflow (resumable)
 Browser ─────────────────────────▶│  ├─ SQLite sandbox subprocess (grading)
-                                  │  ├─ Groq LLM (explanations, rubric grading)
+                                  │  ├─ Groq LLM (explanations, rubric grading, note questions)
 MCP client ──────────────▶ /mcp ──┘  └─ read-only question catalog
 GitHub Actions ── Playwright importer ──▶ catalog
 ```
@@ -50,6 +52,16 @@ uv run tutor-sync review ~/Vault/SQL            # writes Review.md into the fold
 ```
 
 Only `.md` files are shared. Hidden folders, attachments, symlinks and files over 256 KB are skipped.
+
+## Questions from your notes
+
+After a sync, pick a vault and a folder, or type a topic, and press **Make questions**. Each request makes a *deck* of up to 5 written questions, graded and scheduled like the built-in ones. You can practise a deck, add more to it or delete it.
+
+**The note text used (at most 12,000 characters per request) is sent to Groq** to write the questions. Grading a written answer also sends the question, its rubric and your answer.
+
+The model is not trusted. Code keeps a question only if it quotes its source note word for word, has 2 to 5 criteria and at least one hint, repeats nothing already in the deck, and does not give the answer away. The quote and the reference answer are never returned to the browser. A question whose note has since changed is marked and asked last. Decks are private and never appear in the catalog or `/mcp`.
+
+Limits per account: 20 decks, 200 questions, 5 generations a minute. Explanations, written grading and generation share one daily AI allowance: 20 calls per user within 90 for everyone.
 
 ## Question catalog
 

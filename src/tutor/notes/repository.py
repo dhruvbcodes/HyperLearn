@@ -115,6 +115,13 @@ class NotesRepository:
             )
             return [(row["name"], row["notes"]) for row in await cur.fetchall()]
 
+    async def note_paths(self, user_id: int, vault_id: int) -> list[str]:
+        async with self._repo.connection() as conn:
+            cur = await conn.execute(
+                "SELECT path FROM notes WHERE user_id = %s AND vault_id = %s", (user_id, vault_id)
+            )
+            return [row["path"] for row in await cur.fetchall()]
+
     async def missing_blobs(self, user_id: int, hashes: set[str]) -> set[str]:
         if not hashes:
             return set()

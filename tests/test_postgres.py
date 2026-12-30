@@ -195,9 +195,9 @@ class NeedsAConnection(FakeGrader):
         super().__init__()
         self.repo = repo
 
-    async def grade(self, question, sql):
+    async def grade(self, question, sql, user_id):
         await self.repo.get_user(1)  # takes a pooled connection, like a real grader's queue wait
-        return await super().grade(question, sql)
+        return await super().grade(question, sql, user_id)
 
 
 async def test_grading_holds_no_connection(catalog, tiny_repo, clock, alice):

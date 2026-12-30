@@ -12,7 +12,8 @@ class GradingRouter:
         self._sql = sql
         self._rubric = rubric
 
-    async def grade(self, question: Question, answer: str) -> Verdict:
-        grader = self._rubric if question.grader_type == "rubric" else self._sql
+    async def grade(self, question: Question, answer: str, user_id: int) -> Verdict:
         with stage(f"grade_{question.grader_type}"):
-            return await grader.grade(question, answer)
+            if question.grader_type == "rubric":
+                return await self._rubric.grade(question, answer, user_id)
+            return await self._sql.grade(question, answer)

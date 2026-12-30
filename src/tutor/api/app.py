@@ -14,6 +14,7 @@ from starlette.routing import Route
 
 from tutor.api.auth import default_http_client, dev_router
 from tutor.api.auth import router as auth_router
+from tutor.api.deck_routes import router as deck_router
 from tutor.api.demo import build_demo_router
 from tutor.api.notes_routes import router as notes_router
 from tutor.api.routes import router
@@ -25,10 +26,12 @@ from tutor.api.security import (
     SecurityHeadersMiddleware,
 )
 from tutor.config import Settings
+from tutor.decks.repository import DeckRepository
 from tutor.grading.router import GradingRouter
 from tutor.grading.rubric import RubricGrader
 from tutor.grading.runner import SandboxRunner
 from tutor.grading.service import SqlGrader
+from tutor.llm.access import LlmAccess
 from tutor.llm.budget import LlmBudget
 from tutor.llm.explain import groq_llm_factory
 from tutor.notes.repository import NotesRepository
@@ -124,22 +127,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.http_client_factory = default_http_client
     # Notes need Postgres (pgvector); tests replace the embedder and LLM factory.
     app.state.notes = NotesRepository(repo) if isinstance(repo, PostgresRepository) else None
+    app.state.decks = DeckRepository(repo) if isinstance(repo, PostgresRepository) else None
     app.state.embedder = Model2VecEmbedder()
     key = settings.groq_api_key.get_secret_value() if settings.groq_api_key else None
     app.state.llm_factory = groq_llm_factory(key, settings.groq_model, settings.llm_timeout_s)
-    budget = LlmBudget(repo, settings.llm_daily_calls)
-    app.state.llm_budget = budget
+    app.state.llm_budget = LlmBudget(
+        repo, settings.llm_daily_calls, user_daily_calls=settings.llm_user_daily_calls
+    )
+    # Looked up per call so a replaced app.state.llm_factory or llm_budget is honoured.
+    app.state.llm_access = LlmAccess(lambda: app.state.llm_factory(), lambda: app.state.llm_budget)
     app.state.service = SessionService(
         store,
         repo,
-        # Looked up per call so a replaced app.state.llm_factory is honoured.
         GradingRouter(
             # Datasets are bundled; imported questions only reference them.
             SqlGrader(store.bundled, runner),
-            RubricGrader(lambda: app.state.llm_factory(), settings.llm_timeout_s + 5, budget),
+            RubricGrader(app.state.llm_access, settings.llm_timeout_s + 5),
         ),
         answers_per_minute=settings.answers_per_minute,
         source=build_question_source(settings, store),
+        decks=app.state.decks,
     )
     app.state.workflow = TutorWorkflow(app.state.service, checkpointers)
 
@@ -169,6 +176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(router)
     app.include_router(auth_router)
     app.include_router(notes_router)
+    app.include_router(deck_router)
     app.state.mcp = McpGateway(store, repo)
     app.router.routes.append(Route("/mcp", app.state.mcp))
     show_dev_login = settings.dev_login and settings.debug

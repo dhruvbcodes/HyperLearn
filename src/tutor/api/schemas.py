@@ -43,6 +43,7 @@ class SessionResponse(BaseModel):
     hints_used: int
     next_action: Literal["answer_or_hint", "done"]
     question: PublicQuestion
+    source_changed: bool = False  # the note behind a generated question is not what it was
 
 
 class EventResponse(BaseModel):

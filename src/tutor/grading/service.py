@@ -28,11 +28,12 @@ class SqlGrader:
         self.catalog = catalog
         self.runner = runner
 
-    async def grade(self, question: Question, answer: str) -> Verdict:
+    async def grade(self, question: Question, answer: str, user_id: int | None = None) -> Verdict:
         """Correct only if the SQL in `answer` matches `question.reference_sql` on EVERY dataset.
 
         Run independent executions concurrently. If the learner's query fails, explain why.
         If *our* reference query fails, that is a server error: raise, don't blame the learner.
+        SQL is graded locally, so whose answer it is makes no difference.
         Feedback must not reveal rows from datasets other than the first (visible) one.
         """
         if question.reference_sql is None:

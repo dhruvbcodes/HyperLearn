@@ -8,6 +8,7 @@ from functools import partial
 from typing import Protocol
 from uuid import UUID, uuid4
 
+from tutor.decks.models import DeckQuestion, is_deck_question
 from tutor.grading.models import Verdict
 from tutor.progress.scheduler import next_review
 from tutor.questions.catalog import Catalog, Question
@@ -33,7 +34,24 @@ RATE_WINDOW_S = 60
 
 
 class Grader(Protocol):
-    async def grade(self, question: Question, answer: str) -> Verdict: ...
+    async def grade(self, question: Question, answer: str, user_id: int) -> Verdict: ...
+
+
+class Decks(Protocol):
+    """One user's generated questions. Someone else's ids behave like unknown ones."""
+
+    async def skills(self, user_id: int) -> list[str]: ...
+    async def questions(self, user_id: int, deck_id: str) -> list[DeckQuestion]: ...
+    async def find(self, user_id: int, question_id: str) -> DeckQuestion | None: ...
+
+
+@dataclass(frozen=True)
+class Served:
+    """A question as one user's session sees it."""
+
+    question: Question
+    source_note: str | None = None
+    source_changed: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,9 +75,11 @@ class SessionService:
         clock: Callable[[], datetime] = utc_now,
         answers_per_minute: int = 10,
         source: QuestionSource | None = None,
+        decks: Decks | None = None,
     ) -> None:
         self.store = catalog if isinstance(catalog, CatalogStore) else CatalogStore(catalog)
         self.source = source or LocalQuestionSource(self.store)
+        self.decks = decks
         self.repo = repo
         self.grader = grader
         self.clock = clock
@@ -72,10 +92,24 @@ class SessionService:
         """The current snapshot. Do not hold it across requests."""
         return self.store.current
 
-    async def question(self, question_id: str) -> Question:
-        """A question a session points at, loading imports another instance may have served."""
-        await self.store.ensure(question_id)
-        return self.catalog.get(question_id)
+    async def find(self, user_id: int, question_id: str) -> Served:
+        """The question a session points at: from the catalog, else from this user's decks.
+
+        A question that is gone (a deleted deck) reads like a missing session.
+        """
+        if not self.catalog.has(question_id):
+            if is_deck_question(question_id):
+                item = await self.decks.find(user_id, question_id) if self.decks else None
+                if item is None:
+                    raise SessionNotFound
+                return Served(item.question, item.source_path, item.stale)
+            await self.store.ensure(question_id)  # an import another instance may have served
+            if not self.catalog.has(question_id):
+                raise SessionNotFound
+        return Served(self.catalog.get(question_id))
+
+    async def question(self, user_id: int, question_id: str) -> Question:
+        return (await self.find(user_id, question_id)).question
 
     async def get(self, user_id: int, session_id: UUID) -> Session:
         session = await self.repo.get_session(user_id, session_id)
@@ -86,13 +120,13 @@ class SessionService:
     async def start(self, user_id: int, skill: str | None = None) -> Session:
         """Create and save a session.
 
-        - No skill given (Suggested): the most overdue review's skill; else the first catalog
-          skill never attempted; else the skill whose review is due soonest. Reviews for
-          skills no longer in the catalog are ignored.
-        - Unknown skill: raise UnknownSkill.
+        - No skill given (Suggested): the most overdue review's skill; else the first
+          catalog or deck skill never attempted; else the skill whose review is due soonest.
+          Reviews for skills that no longer exist are ignored.
+        - Unknown skill, or a deck that is not this user's: raise UnknownSkill.
         - Candidates come from the question source (the catalog itself, or the MCP server
-          with the catalog as fallback). Prefer one that has never been attempted. If all
-          have been, reuse the one attempted longest ago.
+          with the catalog as fallback), or from the deck itself. Prefer one that has never
+          been attempted. If all have been, reuse the one attempted longest ago.
         """
         since = self.clock() - OPEN_SESSION_WINDOW
         if await self.repo.count_open_sessions(user_id, since) >= MAX_OPEN_SESSIONS:
@@ -100,9 +134,10 @@ class SessionService:
         await self.store.refresh_if_stale()
         if skill is None:
             skill = await self._default_skill(user_id)
-        if skill not in self.catalog.skills():
-            raise UnknownSkill
-        question = await self._pick_question(user_id, skill)
+        if skill in self.catalog.skills():
+            question = await self._pick_question(user_id, await self._candidates(skill))
+        else:
+            question = await self._pick_deck_question(user_id, skill)
         session = Session(uuid4(), skill, question.id, question.version, self.clock())
         await self.repo.save_session(user_id, session)
         return session
@@ -110,6 +145,8 @@ class SessionService:
     async def _default_skill(self, user_id: int) -> str:
         """Overdue first, then untouched, then soonest: nothing due must not mean one skill."""
         skills = self.catalog.skills()
+        if self.decks is not None:
+            skills += await self.decks.skills(user_id)
         reviews = [r for r in await self.repo.list_reviews(user_id) if r.skill in skills]
         soonest = min(reviews, key=lambda r: r.due_at, default=None)
         if soonest is not None and soonest.due_at <= self.clock():
@@ -120,14 +157,21 @@ class SessionService:
             return untouched
         return soonest.skill if soonest else skills[0]
 
-    async def _pick_question(self, user_id: int, skill: str) -> Question:
+    async def _pick_deck_question(self, user_id: int, skill: str) -> Question:
+        """Questions whose note has changed are only asked when no others are left."""
+        items = await self.decks.questions(user_id, skill) if self.decks else []
+        if not items:
+            raise UnknownSkill
+        current = [i for i in items if not i.stale] or items
+        return await self._pick_question(user_id, [i.question for i in current])
+
+    async def _pick_question(self, user_id: int, questions: list[Question]) -> Question:
         """Never-attempted question first, else the one attempted longest ago."""
         last_attempt: dict[str, datetime] = {}
         for attempt in await self.repo.list_attempts(user_id):
             last_attempt[attempt.question_id] = max(
                 attempt.created_at, last_attempt.get(attempt.question_id, attempt.created_at)
             )
-        questions = await self._candidates(skill)
         fresh = [q for q in questions if q.id not in last_attempt]
         return fresh[0] if fresh else min(questions, key=lambda q: last_attempt[q.id])
 
@@ -155,7 +199,8 @@ class SessionService:
         Replaying an event_id returns the same hint and counts nothing extra.
         """
         # The question is resolved first: loading it may need a connection of its own.
-        question = await self.question((await self.get(user_id, session_id)).question_id)
+        session = await self.get(user_id, session_id)
+        question = await self.question(user_id, session.question_id)
         async with self.repo.locked_session(user_id, session_id) as tx:
             session = tx.session
             if event_id in session.hint_event_ids:
@@ -200,11 +245,12 @@ class SessionService:
            still allows exactly one attempt per event, so two requests grading the same
            event at once (on different instances) both end up with the stored attempt.
         """
-        question = await self.question((await self.get(user_id, session_id)).question_id)
+        session = await self.get(user_id, session_id)
+        question = await self.question(user_id, session.question_id)
         replayed = await self._admit(user_id, session_id, event_id, question_id, question_version)
         if replayed is not None:
             return replayed
-        verdict = await self._grade_once(session_id, event_id, question, answer)
+        verdict = await self._grade_once(user_id, session_id, event_id, question, answer)
         return await self._record(user_id, session_id, event_id, question, verdict)
 
     async def _admit(
@@ -236,12 +282,14 @@ class SessionService:
         return stored
 
     async def _grade_once(
-        self, session_id: UUID, event_id: UUID, question: Question, answer: str
+        self, user_id: int, session_id: UUID, event_id: UUID, question: Question, answer: str
     ) -> Verdict:
         key = (session_id, event_id)
         task = self._grading.get(key)
         if task is None:
-            task = self._grading[key] = asyncio.create_task(self.grader.grade(question, answer))
+            task = self._grading[key] = asyncio.create_task(
+                self.grader.grade(question, answer, user_id)
+            )
             task.add_done_callback(partial(self._grading_done, key))
         # Shielded: one caller giving up must not cancel grading another caller waits on.
         return await asyncio.shield(task)

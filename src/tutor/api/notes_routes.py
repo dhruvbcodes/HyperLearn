@@ -1,5 +1,6 @@
 """Notes sync, search, cited explanations and the Review.md export."""
 
+from collections import Counter
 from dataclasses import asdict
 from typing import Annotated, Self
 from uuid import UUID
@@ -10,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from tutor.api.auth import CurrentUser
 from tutor.api.limits import enforce
+from tutor.decks.models import TOPIC
 from tutor.llm.explain import LLM, explain
 from tutor.notes.chunking import chunk_markdown
 from tutor.notes.errors import (
@@ -19,7 +21,7 @@ from tutor.notes.errors import (
     SyncIncomplete,
     VaultNotFound,
 )
-from tutor.notes.export import SkillSummary, render_review
+from tutor.notes.export import SkillSummary, one_line, render_review
 from tutor.notes.paths import (
     MAX_NOTE_BYTES,
     content_hash,
@@ -197,6 +199,22 @@ async def list_vaults(user: CurrentUser, notes: Notes) -> list[dict]:
     return [{"name": n, "notes": count} for n, count in await notes.list_vaults(user.id)]
 
 
+def folder_counts(paths: list[str]) -> list[dict]:
+    """Every folder holding notes, counting those further down. "" is the whole vault."""
+    counts: Counter[str] = Counter()
+    for path in paths:
+        parts = path.split("/")[:-1]
+        counts.update("/".join(parts[:depth]) for depth in range(len(parts) + 1))
+    return [{"folder": folder, "notes": counts[folder]} for folder in sorted(counts)]
+
+
+@router.get("/vaults/{name}/folders")
+async def list_folders(name: str, user: CurrentUser, notes: Notes) -> list[dict]:
+    vault_id = await resolve_vault(notes, user.id, name)
+    assert vault_id is not None  # noqa: S101 (a name was given)
+    return folder_counts(await notes.note_paths(user.id, vault_id))
+
+
 @router.post("/search")
 async def search(body: SearchRequest, request: Request, user: CurrentUser, notes: Notes) -> dict:
     vault_id = await resolve_vault(notes, user.id, body.vault)
@@ -211,10 +229,10 @@ async def explain_route(
     query = body.query
     if body.session_id is not None:
         session = await service.get(user.id, body.session_id)
-        query = (await service.question(session.question_id)).prompt[:500]
+        query = (await service.question(user.id, session.question_id)).prompt[:500]
     assert query is not None  # noqa: S101 (validated: exactly one source)
     vault_id = await resolve_vault(notes, user.id, body.vault)
-    llm: LLM | None = request.app.state.llm_factory()
+    llm: LLM | None = await request.app.state.llm_access.for_user(user.id)
     if llm is None:
         hits = await find_hits(request, notes, user.id, vault_id, query, k=EXPLAIN_HITS)
         citations = [asdict(h) for h in hits]
@@ -226,7 +244,6 @@ async def explain_route(
         }
     settings = request.app.state.settings
     await enforce(request, user.id, "explain", settings.explain_per_minute, ExplainRateLimited())
-    await request.app.state.llm_budget.spend()
     hits = await find_hits(request, notes, user.id, vault_id, query, k=EXPLAIN_HITS)
     result = await explain(query, hits, llm)
     return {
@@ -240,20 +257,23 @@ async def explain_route(
 async def export_review(request: Request, user: CurrentUser, service: Service) -> PlainTextResponse:
     notes: NotesRepository | None = request.app.state.notes
     attempts = await service.repo.list_attempts(user.id)
-    seen: dict[str, str] = {}
+    # skill -> (topic, heading, search words)
+    seen: dict[str, tuple[str, str, str]] = {}
     await service.store.refresh_if_stale()
-    for question in service.catalog.all():
-        seen.setdefault(question.skill, question.topic)
+    for q in service.catalog.all():
+        seen.setdefault(q.skill, (q.topic, q.skill, f"{q.skill} {q.topic.replace('-', ' ')}"))
+    decks = request.app.state.decks
+    for deck in await decks.summaries(user.id) if decks else []:
+        seen[deck.id] = (TOPIC, one_line(deck.label), deck.label)
     items = []
-    for skill, topic in seen.items():
+    for skill, (topic, heading, query) in seen.items():
         review = await service.repo.get_review(user.id, skill)
         related: list[Hit] = []
         if notes is not None:
-            query = f"{skill} {topic.replace('-', ' ')}"
             related = await find_hits(request, notes, user.id, None, query, "keyword", 3)
         items.append(
             SkillSummary(
-                skill=skill,
+                skill=heading,
                 topic=topic,
                 attempts=[a for a in attempts if a.skill == skill],
                 due_at=review.due_at if review else None,

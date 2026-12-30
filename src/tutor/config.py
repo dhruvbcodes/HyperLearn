@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     # Shared across every user and instance: the free LLM tier is one pool.
     # Groq allows 100 free calls a day per model; the gap leaves room for client retries.
     llm_daily_calls: int = Field(90, ge=1)
+    # One user's share of those calls, so a single learner cannot use up the pool.
+    llm_user_daily_calls: int = Field(20, ge=1)
+    generate_per_minute: int = Field(5, ge=1)
     # Serverless instances each hold their own pool; keep this times the instance count modest.
     db_pool_max: int = Field(8, ge=1, le=32)
     # Required in the X-Demo-Key header to read the demo question page. Unset hides the page.

@@ -5,6 +5,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
@@ -58,19 +59,22 @@ class GroqLLM:
 
         # Low effort: the free tier allows 8K tokens a minute, and reasoning tokens count.
         effort = "low" if model.startswith("openai/gpt-oss") else None
-        self._chat = ChatGroq(
+        self._new_chat = partial(
+            ChatGroq,
             model=model,
             api_key=api_key,
-            timeout=timeout_s,
             max_retries=1,
             reasoning_effort=effort,
             http_async_client=http_client,
         )
+        self._timeout_s = timeout_s
         self._chains: dict[type[BaseModel], Any] = {}
 
     def _chain(self, schema: type[BaseModel]) -> Any:
         if schema not in self._chains:
-            self._chains[schema] = self._chat.with_structured_output(
+            # A schema with a large reply names its own, longer timeout.
+            chat = self._new_chat(timeout=getattr(schema, "timeout_s", self._timeout_s))
+            self._chains[schema] = chat.with_structured_output(
                 schema, method="json_schema", strict=True, include_raw=True
             )
         return self._chains[schema]
@@ -93,12 +97,16 @@ class GroqLLM:
 
 def render_notes(hits: list[Hit]) -> str:
     """Numbered <note> blocks; '<' is escaped so a note cannot close its own tag."""
-    parts = []
-    for number, hit in enumerate(hits, start=1):
-        path, heading = html.escape(hit.path), html.escape(hit.heading)
-        body = hit.excerpt.replace("<", "&lt;")
-        parts.append(f'<note id={number} path="{path}" heading="{heading}">\n{body}\n</note>')
-    return "\n".join(parts)
+    return "\n".join(
+        note_block(number, hit.path, hit.heading, hit.excerpt)
+        for number, hit in enumerate(hits, start=1)
+    )
+
+
+def note_block(number: int, path: str, heading: str, body: str) -> str:
+    path, heading = html.escape(path), html.escape(heading)
+    body = body.replace("<", "&lt;")
+    return f'<note id={number} path="{path}" heading="{heading}">\n{body}\n</note>'
 
 
 async def explain(query: str, hits: list[Hit], llm: LLM) -> Explanation:
@@ -106,6 +114,8 @@ async def explain(query: str, hits: list[Hit], llm: LLM) -> Explanation:
     try:
         with stage("llm"):
             out = await llm.structured(SYSTEM_PROMPT, user, ExplanationOut)
+    except TutorError:
+        raise  # a used-up budget says so
     except Exception as exc:
         # Log the type only: exception text could echo prompt content.
         logger.warning("llm call failed: %s", type(exc).__name__)

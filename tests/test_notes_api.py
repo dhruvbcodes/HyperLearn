@@ -38,3 +38,24 @@ def test_export_still_works_without_notes(client):
     response = client.get("/reviews/export.md")
     assert response.status_code == 200 and "## ties" in response.text
     assert "Related notes" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body"),
+    [
+        ("get", "/decks", None),
+        ("post", "/decks", {"topic": "x"}),
+        ("delete", "/decks/deck-1", None),
+        ("get", "/vaults/v/folders", None),
+    ],
+)
+def test_decks_need_a_database(client, method, url, body):
+    response = client.request(method, url, json=body)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Notes need a database"}
+
+
+def test_sessions_and_progress_work_without_decks(client):
+    assert client.post("/sessions", json={"skill": "ties"}).status_code == 201
+    assert client.post("/sessions", json={"skill": "deck-nothing"}).status_code == 404
+    assert client.get("/progress").status_code == 200

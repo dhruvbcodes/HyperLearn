@@ -5,6 +5,7 @@ import pytest
 from fakes import Clock
 from notes_fakes import FakeLLM
 from tutor.grading.rubric import RubricGrader
+from tutor.llm.access import LlmAccess
 from tutor.llm.budget import LlmBudget
 from tutor.storage import rate_limits
 from tutor.storage.memory import InMemoryRepository
@@ -48,8 +49,8 @@ async def test_budget_is_global_and_daily():
 async def test_exhausted_budget_stops_rubric_grading_before_the_model_is_called(catalog):
     budget = LlmBudget(InMemoryRepository(), 1)
     llm = FakeLLM(RuntimeError("must not be called"))
-    grader = RubricGrader(lambda: llm, budget=budget)
+    grader = RubricGrader(LlmAccess(lambda: llm, lambda: budget))
     await budget.spend()
     with pytest.raises(GradingUnavailable):
-        await grader.grade(catalog.get("rag-hybrid-retrieval"), "a long enough answer " * 3)
+        await grader.grade(catalog.get("rag-hybrid-retrieval"), "a long enough answer " * 3, 1)
     assert llm.prompts == []

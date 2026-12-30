@@ -27,10 +27,9 @@ function fillList(list, lines) {
 }
 
 // Status line. kind is "correct", "wrong" or "error"; anything else is neutral.
-function say(text, kind = "") {
-  const node = $("message");
+function say(text, kind = "", node = $("message")) {
   node.textContent = text;
-  node.className = kind ? `is-${kind}` : "";
+  node.className = `status${kind ? ` is-${kind}` : ""}`;
   if (text && node.scrollIntoView) {
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     node.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
@@ -48,6 +47,10 @@ function render(next) {
   localStorage.setItem(SESSION_KEY, next.id);
   $("session").hidden = false;
   placeMessage(true);
+  const source = next.question.source_note;
+  $("source").hidden = !source;
+  $("source-note").textContent = source ? `From your note: ${source}` : "";
+  $("source-changed").hidden = !next.source_changed;
   $("prompt").textContent = next.question.prompt;
   const rubric = next.question.grader_type === "rubric";
   $("answer-label").textContent = rubric ? "Your answer" : "Your query";
@@ -168,20 +171,23 @@ function showAuth(login) {
   if (!loggedIn) placeMessage(false);
 }
 
-function bind(button, action) {
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    button.setAttribute("aria-busy", "true");
-    say("");
-    try {
-      await action();
-    } catch (error) {
-      say(error.message, "error");
-    } finally {
-      button.removeAttribute("aria-busy");
-      button.disabled = ["hint", "submit"].includes(button.id) && session?.status === "completed";
-    }
-  });
+// Runs an action with the button busy. Errors go to `status`, next to what was pressed.
+async function busy(button, action, status = $("message")) {
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  say("", "", status);
+  try {
+    await action();
+  } catch (error) {
+    say(error.message, "error", status);
+  } finally {
+    button.removeAttribute("aria-busy");
+    button.disabled = ["hint", "submit"].includes(button.id) && session?.status === "completed";
+  }
+}
+
+function bind(button, action, status) {
+  button.addEventListener("click", () => busy(button, action, status));
 }
 
 const onClick = (id, action) => bind($(id), action);
@@ -294,6 +300,180 @@ async function refreshProgress() {
   }
 }
 
+// ---------- Questions from your notes ----------
+
+let deckRequest = 0; // bumped to drop answers that arrive too late
+let folderRequest = 0;
+
+const tellDecks = (text, kind = "") => say(text, kind, $("deck-status"));
+
+function option(value, label) {
+  return element("option", { value, textContent: label });
+}
+
+// Rebuild a select without losing what was picked.
+function setOptions(select, options) {
+  const picked = select.value;
+  select.replaceChildren(...options);
+  if (options.some((item) => item.value === picked)) select.value = picked;
+}
+
+async function loadFolders() {
+  const request = ++folderRequest;
+  const vault = $("deck-vault").value;
+  const folders = await api(`/vaults/${encodeURIComponent(vault)}/folders`);
+  if (request !== folderRequest) return;
+  setOptions(
+    $("deck-folder"),
+    folders.map(({ folder, notes }) =>
+      option(folder, `${folder || "Whole vault"} (${counted(notes, "note")})`),
+    ),
+  );
+}
+
+async function loadVaults() {
+  const request = deckRequest;
+  const vaults = (await api("/vaults")).filter((vault) => vault.notes > 0);
+  if (request !== deckRequest) return;
+  $("decks-empty").hidden = vaults.length > 0;
+  $("deck-form").hidden = vaults.length === 0;
+  setOptions($("deck-vault"), vaults.map(({ name }) => option(name, name)));
+  if (vaults.length) await loadFolders();
+}
+
+// Decks are skills too: offer them next to the built-in ones.
+function showDeckOptions(decks) {
+  const picked = $("skill").value;
+  $("deck-options")?.remove();
+  const playable = decks.filter((deck) => deck.questions);
+  if (playable.length) {
+    const group = element("optgroup", { id: "deck-options", label: "From your notes" });
+    group.append(...playable.map((deck) => option(deck.id, deck.label)));
+    $("skill").append(group);
+  }
+  $("skill").value = picked;
+  if ($("skill").selectedIndex < 0) $("skill").value = "";
+}
+
+function actionButton(label, style, name) {
+  const button = element("button", { className: `btn ${style}`, type: "button", textContent: label });
+  button.setAttribute("aria-label", `${label} ${name}`);
+  return button;
+}
+
+function deckActions(deck, row) {
+  const practise = actionButton("Practise", "btn-quiet", deck.label);
+  const more = actionButton("Add more", "btn-quiet", deck.label);
+  const remove = actionButton("Delete", "btn-danger", deck.label);
+  bind(practise, async () => {
+    $("skill").value = deck.id;
+    await startSession(deck.id);
+    focusEditor();
+  }, $("deck-status"));
+  bind(more, () => makeQuestions({ deck_id: deck.id }), $("deck-status"));
+  remove.addEventListener("click", () => confirmDelete(deck, row));
+  return element("div", { className: "deck-actions" }, practise, more, remove);
+}
+
+// Asked in the row itself: the same place, with a way back.
+function confirmDelete(deck, row) {
+  const actions = row.querySelector(".deck-actions");
+  const yes = actionButton("Delete", "btn-danger", deck.label);
+  const no = actionButton("Keep", "btn-quiet", deck.label);
+  const question = element("span", { className: "deck-confirm", textContent: "Delete this deck?" });
+  const ask = element("div", { className: "deck-actions" }, question, yes, no);
+  no.addEventListener("click", () => {
+    ask.replaceWith(actions);
+    actions.lastElementChild.focus();
+  });
+  bind(yes, () => deleteDeck(deck), $("deck-status"));
+  actions.replaceWith(ask);
+  no.focus();
+}
+
+async function deleteDeck(deck) {
+  await api(`/decks/${encodeURIComponent(deck.id)}`, undefined, "DELETE");
+  if (session?.question.skill === deck.id) {
+    session = null;
+    localStorage.removeItem(SESSION_KEY);
+    $("session").hidden = true;
+    placeMessage(false);
+    say("");
+  }
+  await refreshDecks();
+  refreshProgress();
+  tellDecks(`Deleted "${deck.label}".`);
+}
+
+function deckRow(deck) {
+  const text = element(
+    "div",
+    { className: "deck-text" },
+    element("p", { className: "progress-name", textContent: deck.label }),
+    element("p", { className: "progress-detail", textContent: counted(deck.questions, "question") }),
+  );
+  if (deck.stale) {
+    const note = `${counted(deck.stale, "question")} based on notes that have since changed`;
+    text.append(element("p", { className: "progress-detail", textContent: note }));
+  }
+  const row = element("li", { className: "deck-row" }, text);
+  row.append(deckActions(deck, row));
+  return row;
+}
+
+async function refreshDecks() {
+  const request = ++deckRequest;
+  let decks;
+  try {
+    decks = await api("/decks");
+  } catch {
+    return; // no database here, so there is nothing to offer
+  }
+  if (request !== deckRequest) return;
+  $("decks").hidden = false;
+  $("deck-list").replaceChildren(...decks.map(deckRow));
+  showDeckOptions(decks);
+  await loadVaults().catch((error) => tellDecks(error.message, "error"));
+}
+
+async function makeQuestions(body) {
+  tellDecks("Reading your notes and writing questions. This can take up to a minute.");
+  const made = await api("/decks", body);
+  await refreshDecks();
+  refreshProgress();
+  const left = made.skipped ? ` ${made.skipped} did not pass the checks and were left out.` : "";
+  tellDecks(`Added ${counted(made.added, "question")} to "${made.label}".${left}`, "correct");
+}
+
+$("deck-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const topic = $("deck-topic").value.trim();
+  const source = topic ? { topic } : { folder: $("deck-folder").value };
+  busy(
+    $("make-deck"),
+    async () => {
+      await makeQuestions({ vault: $("deck-vault").value, ...source });
+      $("deck-topic").value = "";
+      $("deck-folder").disabled = false;
+    },
+    $("deck-status"),
+  );
+});
+
+$("deck-vault").addEventListener("change", () => {
+  loadFolders().catch((error) => tellDecks(error.message, "error"));
+});
+
+// A typed topic takes the place of the folder.
+$("deck-topic").addEventListener("input", () => {
+  $("deck-folder").disabled = $("deck-topic").value.trim() !== "";
+});
+
+// Notes are synced from a terminal, so look again when the learner comes back to the page.
+window.addEventListener("focus", () => {
+  if (!$("decks").hidden && !$("app").hidden) loadVaults().catch(() => {});
+});
+
 function showExplanation(result) {
   $("explain-result").hidden = false;
   $("explain-badge").hidden = result.grounded;
@@ -337,6 +517,7 @@ async function enter() {
     showAuth((await api("/auth/me")).login);
     restoreSession();
     refreshProgress();
+    refreshDecks();
     loadTokens().catch(() => {});
   } catch {
     showAuth(null);
@@ -404,6 +585,18 @@ onClick("logout", async () => {
   progressRequest += 1; // drop any answer still on its way
   $("progress").hidden = true;
   $("progress-list").replaceChildren();
+  deckRequest += 1;
+  folderRequest += 1;
+  $("decks").hidden = true;
+  $("deck-list").replaceChildren();
+  $("deck-options")?.remove();
+  $("deck-vault").replaceChildren();
+  $("deck-folder").replaceChildren();
+  $("deck-topic").value = "";
+  $("deck-folder").disabled = false;
+  tellDecks("");
+  $("source").hidden = true;
+  $("source-note").textContent = "";
   $("token-value").textContent = "";
   $("token-field").hidden = true;
   $("token-help").hidden = true;

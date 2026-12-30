@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from tutor.config import Settings
+from tutor.decks.generate import GeneratedDeck
 from tutor.grading.rubric import RubricJudgement
 from tutor.llm.explain import ExplanationOut, GroqLLM
 
@@ -62,6 +63,22 @@ def test_defaults_fit_the_free_tier():
                 ]
             },
         ),
+        (
+            GeneratedDeck,
+            {
+                "questions": [
+                    {
+                        "note_id": 1,
+                        "source_quote": "q",
+                        "prompt": "p",
+                        "hints": ["h"],
+                        "criteria": [{"description": "d", "critical": True}],
+                        "reference_answer": "r",
+                        "difficulty": "easy",
+                    }
+                ]
+            },
+        ),
     ],
 )
 async def test_sends_a_strict_schema_and_parses_the_reply(schema, reply):
@@ -89,3 +106,22 @@ async def test_a_reply_that_is_not_the_schema_raises():
         await GroqLLM("key", "openai/gpt-oss-120b", 5, http_client=client).structured(
             "s", "u", ExplanationOut
         )
+
+
+async def test_generation_gets_a_longer_timeout_than_explaining():
+    waits: list[float] = []
+    reply = {ExplanationOut: {"answer": "a", "grounded": False, "cited_ids": []}}
+    reply[GeneratedDeck] = {"questions": []}
+
+    for schema, content in reply.items():
+        client = fake_groq(json.dumps(content), [])
+        handler = client._transport.handler
+
+        def record(request, handler=handler):
+            waits.append(request.extensions["timeout"]["read"])
+            return handler(request)
+
+        client._transport = httpx.MockTransport(record)
+        await GroqLLM("key", "m", 5, http_client=client).structured("s", "u", schema)
+
+    assert waits == [5, 45]
