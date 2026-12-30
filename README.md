@@ -26,6 +26,7 @@ GitHub Actions ── Playwright importer ──▶ catalog
 - **Notes** are synced by content hash. A re-sync uploads only changed files, and the live index is swapped in one transaction, so a failed sync leaves the previous index in place.
 - **Search** fuses Postgres full-text and vector rankings with reciprocal rank fusion. Results are always filtered to your own notes before ranking.
 - **Review scheduling:** a wrong or hinted answer comes back sooner; an independent correct answer doubles the interval (3 to 60 days). "Suggested" picks an overdue skill first, then one you have not tried, then the one due soonest.
+- **Voice answers** (written questions): speech is turned into text in your browser with [TinyASR](https://github.com/dkaraush/tinyasr), so audio never leaves your device. The first use downloads the speech model (35 MB) from Hugging Face, checks its hash and keeps it in the browser.
 - **Logs** record the request ID, stage and latency for grading, retrieval and model calls, never notes or answers.
 - **Security:** GitHub OAuth, signed HTTP-only cookies, Origin checks on cookie writes, hashed API tokens, strict CSP, request size limits, and notes and answers treated as untrusted model input.
 

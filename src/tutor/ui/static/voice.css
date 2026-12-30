@@ -1,0 +1,21 @@
+/* Voice answers: the Speak button beside the answer label and the line that shows its progress. */
+
+.voice-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 20px 0 8px; }
+.voice-head #answer-label { margin: 0; }
+
+.voice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.voice[data-state="idle"] { margin: 0; }
+.voice-status { font-size: var(--step-ui); line-height: 1.4; }
+.voice-status:empty, .voice-detail:empty { display: none; }
+.voice-detail { color: var(--graphite); font-size: var(--step-ui); font-variant-numeric: tabular-nums; }
+.voice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.voice-bar { order: 1; width: 100%; height: 6px; accent-color: var(--accent); }
+
+.voice[data-state="listening"]::before {
+  content: ""; width: 8px; height: 8px; margin-right: -4px;
+  border-radius: 50%; background: var(--fail);
+}
+
+@media (max-width: 720px) {
+  .voice-bar { order: 0; }
+}

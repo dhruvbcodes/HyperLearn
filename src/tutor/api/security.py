@@ -17,9 +17,12 @@ UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
-        "form-action 'self'"
+        # wasm-unsafe-eval and the Hugging Face hosts are for in-browser voice answers.
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
+        "connect-src 'self' https://huggingface.co https://*.hf.co; "
+        "base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     ),
+    "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
