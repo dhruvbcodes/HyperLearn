@@ -97,7 +97,7 @@
 
         <section id="decks" class="decks" aria-labelledby="decks-title" hidden>
           <h2 id="decks-title">Questions from your notes</h2>
-          <p class="section-lead">Pick a folder or type a topic, on any subject. The note text used to write the questions is sent to Groq.</p>
+          <p class="section-lead">Pick a folder or type a topic, on any subject. The note text used to write the questions is sent to <span id="decks-provider">Groq</span>.</p>
           <p id="decks-empty" class="decks-empty" hidden>Sync your notes first, using the steps below. Then you can make questions from them.</p>
           <form id="deck-form" class="deck-form" hidden>
             <div class="select-wrap"><select id="deck-vault" class="select" aria-label="Vault"></select></div>
@@ -108,6 +108,18 @@
           </form>
           <p id="deck-status" class="status" role="status" aria-live="polite"></p>
           <ul id="deck-list" class="deck-list"></ul>
+        </section>
+
+        <section id="ai" class="ai" aria-labelledby="ai-title" hidden>
+          <h2 id="ai-title">AI model</h2>
+          <p class="section-lead">By default a free shared model on Groq is used, with a daily limit. With your own key, the text goes to that provider instead and you pay them for it.</p>
+          <form id="key-form" class="deck-form" hidden>
+            <div class="select-wrap"><select id="key-provider" class="select" aria-label="Provider"></select></div>
+            <input id="key-value" class="field" type="password" maxlength="500" placeholder="Paste your API key" aria-label="API key" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button id="save-key" class="btn btn-primary" type="submit">Save</button>
+          </form>
+          <ul id="key-saved" class="deck-list"></ul>
+          <p id="key-status" class="status" role="status" aria-live="polite"></p>
         </section>
 
         <section class="sync" aria-labelledby="sync-title">

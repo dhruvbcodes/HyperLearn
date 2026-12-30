@@ -2,14 +2,13 @@
 
 import html
 import logging
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import partial
-from typing import Any, Protocol
+from typing import Protocol
 
 from pydantic import BaseModel, Field
 
+from tutor.llm.providers import PROVIDERS, build_llm
 from tutor.notes.repository import Hit
 from tutor.timing import stage
 from tutor.workflow.errors import TutorError
@@ -49,50 +48,6 @@ class LLMUnavailable(TutorError):
 
 class LLM(Protocol):
     async def structured[T: BaseModel](self, system: str, user: str, schema: type[T]) -> T: ...
-
-
-class GroqLLM:
-    """Adapter over langchain-groq. Logs latency and token counts, never prompt text."""
-
-    def __init__(self, api_key: str, model: str, timeout_s: float, http_client: Any = None) -> None:
-        from langchain_groq import ChatGroq  # heavy import, kept lazy
-
-        # Low effort: the free tier allows 8K tokens a minute, and reasoning tokens count.
-        effort = "low" if model.startswith("openai/gpt-oss") else None
-        self._new_chat = partial(
-            ChatGroq,
-            model=model,
-            api_key=api_key,
-            max_retries=1,
-            reasoning_effort=effort,
-            http_async_client=http_client,
-        )
-        self._timeout_s = timeout_s
-        self._chains: dict[type[BaseModel], Any] = {}
-
-    def _chain(self, schema: type[BaseModel]) -> Any:
-        if schema not in self._chains:
-            # A schema with a large reply names its own, longer timeout.
-            chat = self._new_chat(timeout=getattr(schema, "timeout_s", self._timeout_s))
-            self._chains[schema] = chat.with_structured_output(
-                schema, method="json_schema", strict=True, include_raw=True
-            )
-        return self._chains[schema]
-
-    async def structured[T: BaseModel](self, system: str, user: str, schema: type[T]) -> T:
-        started = time.perf_counter()
-        result = await self._chain(schema).ainvoke([("system", system), ("human", user)])
-        usage = getattr(result["raw"], "usage_metadata", None) or {}
-        logger.info(
-            "llm latency_ms=%.0f input_tokens=%s output_tokens=%s",
-            (time.perf_counter() - started) * 1000,
-            usage.get("input_tokens"),
-            usage.get("output_tokens"),
-        )
-        parsed = result["parsed"]
-        if not isinstance(parsed, schema):
-            raise ValueError("unparseable model output")
-        return parsed
 
 
 def render_notes(hits: list[Hit]) -> str:
@@ -137,7 +92,7 @@ def groq_llm_factory(api_key: str | None, model: str, timeout_s: float) -> Calla
     def factory() -> LLM | None:
         nonlocal cached
         if api_key and cached is None:
-            cached = GroqLLM(api_key, model, timeout_s)
+            cached = build_llm(PROVIDERS["groq"], api_key, timeout_s, model=model)
         return cached
 
     return factory

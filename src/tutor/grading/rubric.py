@@ -18,7 +18,11 @@ from tutor.llm.access import LlmAccess
 from tutor.llm.explain import LLM
 from tutor.questions.catalog import Criterion, Question
 from tutor.timing import stage
-from tutor.workflow.errors import GradingUnavailable, UserLlmBudgetExhausted
+from tutor.workflow.errors import (
+    OWN_KEY_ERRORS,
+    GradingUnavailable,
+    UserLlmBudgetExhausted,
+)
 
 logger = logging.getLogger("tutor.grading")
 
@@ -206,8 +210,8 @@ class RubricGrader:
                         build_user(question, text, tag),
                         RubricJudgement,
                     )
-        except UserLlmBudgetExhausted:
-            raise  # the learner's own cap: say so rather than "unavailable"
+        except (UserLlmBudgetExhausted, *OWN_KEY_ERRORS):
+            raise  # the learner's own cap or key: say so rather than "unavailable"
         except Exception as exc:
             # Log the type only: exception text could echo the learner's answer.
             logger.warning("rubric grading failed: %s", type(exc).__name__)

@@ -474,6 +474,84 @@ window.addEventListener("focus", () => {
   if (!$("decks").hidden && !$("app").hidden) loadVaults().catch(() => {});
 });
 
+// ---------- AI model: the learner's own key ----------
+
+let keyRequest = 0;
+
+const tellKey = (text, kind = "") => say(text, kind, $("key-status"));
+
+function keyRow(saved, provider) {
+  const text = element(
+    "div",
+    { className: "deck-text" },
+    element("p", {
+      className: "progress-name",
+      textContent: `Using your ${provider.label} key ending ${saved.last4}`,
+    }),
+    element("p", { className: "progress-detail", textContent: `Model: ${provider.model}` }),
+  );
+  const remove = actionButton("Remove", "btn-danger", `${provider.label} key`);
+  const actions = element("div", { className: "deck-actions" }, remove);
+  remove.addEventListener("click", () => {
+    const yes = actionButton("Remove", "btn-danger", `${provider.label} key`);
+    const no = actionButton("Keep", "btn-quiet", `${provider.label} key`);
+    const question = element("span", { className: "deck-confirm", textContent: "Remove this key?" });
+    const ask = element("div", { className: "deck-actions" }, question, yes, no);
+    no.addEventListener("click", () => {
+      ask.replaceWith(actions);
+      remove.focus();
+    });
+    bind(yes, removeKey, $("key-status"));
+    actions.replaceWith(ask);
+    no.focus();
+  });
+  return element("li", { className: "deck-row" }, text, actions);
+}
+
+function showKey({ key, providers }) {
+  const provider = key && providers.find(({ id }) => id === key.provider);
+  setOptions($("key-provider"), providers.map(({ id, label }) => option(id, label)));
+  $("key-form").hidden = Boolean(provider);
+  $("key-saved").replaceChildren(...(provider ? [keyRow(key, provider)] : []));
+  // Say where note text really goes.
+  $("decks-provider").textContent = provider ? provider.label : "Groq";
+  $("ai").hidden = false;
+}
+
+async function loadKey() {
+  const request = ++keyRequest;
+  let data;
+  try {
+    data = await api("/llm-key");
+  } catch {
+    return; // not offered on this server
+  }
+  if (request === keyRequest) showKey(data);
+}
+
+async function removeKey() {
+  await api("/llm-key", undefined, "DELETE");
+  await loadKey();
+  tellKey("Key removed. The shared model is used again.");
+}
+
+$("key-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const body = { provider: $("key-provider").value, key: $("key-value").value };
+  if (!body.key.trim()) return tellKey("Paste your API key first.", "error");
+  busy(
+    $("save-key"),
+    async () => {
+      const sent = api("/llm-key", body, "PUT");
+      $("key-value").value = ""; // the page keeps no copy
+      await sent;
+      await loadKey();
+      tellKey("Key checked and saved.", "correct");
+    },
+    $("key-status"),
+  );
+});
+
 function showExplanation(result) {
   $("explain-result").hidden = false;
   $("explain-badge").hidden = result.grounded;
@@ -518,6 +596,7 @@ async function enter() {
     restoreSession();
     refreshProgress();
     refreshDecks();
+    loadKey();
     loadTokens().catch(() => {});
   } catch {
     showAuth(null);
@@ -595,6 +674,12 @@ onClick("logout", async () => {
   $("deck-topic").value = "";
   $("deck-folder").disabled = false;
   tellDecks("");
+  keyRequest += 1;
+  $("ai").hidden = true;
+  $("key-value").value = "";
+  $("key-saved").replaceChildren();
+  $("decks-provider").textContent = "Groq";
+  tellKey("");
   $("source").hidden = true;
   $("source-note").textContent = "";
   $("token-value").textContent = "";

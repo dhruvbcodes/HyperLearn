@@ -16,6 +16,7 @@ from tutor.api.auth import default_http_client, dev_router
 from tutor.api.auth import router as auth_router
 from tutor.api.deck_routes import router as deck_router
 from tutor.api.demo import build_demo_router
+from tutor.api.key_routes import router as key_router
 from tutor.api.notes_routes import router as notes_router
 from tutor.api.routes import router
 from tutor.api.security import (
@@ -34,6 +35,7 @@ from tutor.grading.service import SqlGrader
 from tutor.llm.access import LlmAccess
 from tutor.llm.budget import LlmBudget
 from tutor.llm.explain import groq_llm_factory
+from tutor.llm.keys import KeyCipher, KeyRepository, OwnKeys
 from tutor.notes.repository import NotesRepository
 from tutor.questions.catalog import Catalog
 from tutor.questions.labels import skill_label, topic_label
@@ -80,6 +82,16 @@ def build_store(settings: Settings, repo: Repository) -> CatalogStore:
     if isinstance(repo, PostgresRepository):
         return CatalogStore(bundled, PostgresImportedQuestions(repo))
     return CatalogStore(bundled)
+
+
+def build_own_keys(settings: Settings, repo: Repository) -> OwnKeys | None:
+    """Keys live in Postgres. Without an encryption key none are accepted, but saved ones are
+    still looked up, so their owners are told rather than switched to the shared model."""
+    if not isinstance(repo, PostgresRepository):
+        return None
+    master = settings.key_encryption_bytes
+    cipher = KeyCipher(master) if master else None
+    return OwnKeys(KeyRepository(repo), cipher, settings.llm_timeout_s)
 
 
 def build_question_source(settings: Settings, store: CatalogStore) -> QuestionSource:
@@ -135,7 +147,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         repo, settings.llm_daily_calls, user_daily_calls=settings.llm_user_daily_calls
     )
     # Looked up per call so a replaced app.state.llm_factory or llm_budget is honoured.
-    app.state.llm_access = LlmAccess(lambda: app.state.llm_factory(), lambda: app.state.llm_budget)
+    app.state.keys = build_own_keys(settings, repo)
+    own = {"own": app.state.keys.llm_for} if app.state.keys else {}
+    app.state.llm_access = LlmAccess(
+        lambda: app.state.llm_factory(), lambda: app.state.llm_budget, **own
+    )
     app.state.service = SessionService(
         store,
         repo,
@@ -177,6 +193,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router)
     app.include_router(notes_router)
     app.include_router(deck_router)
+    app.include_router(key_router)
     app.state.mcp = McpGateway(store, repo)
     app.router.routes.append(Route("/mcp", app.state.mcp))
     show_dev_login = settings.dev_login and settings.debug

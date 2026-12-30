@@ -8,7 +8,8 @@ import pytest
 from tutor.config import Settings
 from tutor.decks.generate import GeneratedDeck
 from tutor.grading.rubric import RubricJudgement
-from tutor.llm.explain import ExplanationOut, GroqLLM
+from tutor.llm.explain import ExplanationOut
+from tutor.llm.providers import PROVIDERS, build_llm
 
 # https://console.groq.com/docs/deprecations: shut down for free accounts on 2026-08-16.
 RETIRED = {"llama-3.3-70b-versatile", "llama-3.1-8b-instant"}
@@ -32,6 +33,10 @@ def fake_groq(content: str, seen: list[dict]) -> httpx.AsyncClient:
         )
 
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def groq(model: str, client: httpx.AsyncClient):
+    return build_llm(PROVIDERS["groq"], "key", 5, client, model=model)
 
 
 def objects(node: object):
@@ -85,7 +90,7 @@ async def test_sends_a_strict_schema_and_parses_the_reply(schema, reply):
     seen: list[dict] = []
     client = fake_groq(json.dumps(reply), seen)
     model = Settings.model_fields["groq_model"].default
-    out = await GroqLLM("key", model, 5, http_client=client).structured("s", "u", schema)
+    out = await groq(model, client).structured("s", "u", schema)
 
     assert out == schema.model_validate(reply)
     [body] = seen
@@ -103,9 +108,7 @@ async def test_sends_a_strict_schema_and_parses_the_reply(schema, reply):
 async def test_a_reply_that_is_not_the_schema_raises():
     client = fake_groq("not json", [])
     with pytest.raises(ValueError, match="unparseable"):
-        await GroqLLM("key", "openai/gpt-oss-120b", 5, http_client=client).structured(
-            "s", "u", ExplanationOut
-        )
+        await groq("openai/gpt-oss-120b", client).structured("s", "u", ExplanationOut)
 
 
 async def test_generation_gets_a_longer_timeout_than_explaining():
@@ -122,6 +125,6 @@ async def test_generation_gets_a_longer_timeout_than_explaining():
             return handler(request)
 
         client._transport = httpx.MockTransport(record)
-        await GroqLLM("key", "m", 5, http_client=client).structured("s", "u", schema)
+        await groq("m", client).structured("s", "u", schema)
 
     assert waits == [5, 45]

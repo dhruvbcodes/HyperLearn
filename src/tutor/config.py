@@ -1,6 +1,8 @@
+import base64
+import binascii
 from pathlib import Path
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -8,7 +10,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="TUTOR_", env_file=".env", extra="ignore", populate_by_name=True
+        env_prefix="TUTOR_",
+        env_file=".env",
+        extra="ignore",
+        populate_by_name=True,
+        hide_input_in_errors=True,  # a bad secret must not be printed at startup
     )
 
     debug: bool = False
@@ -47,6 +53,9 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     llm_timeout_s: float = Field(20.0, gt=0, le=60)
 
+    # Encrypts users' own model keys: 32 random bytes, base64. Unset turns that feature off.
+    key_encryption_key: SecretStr | None = None
+
     # Question lookup through the MCP server. Without a URL the app reads its catalog directly.
     mcp_url: str | None = None
     mcp_token: SecretStr | None = None
@@ -58,6 +67,24 @@ class Settings(BaseSettings):
     github_client_secret: SecretStr | None = None
     public_url: str | None = None
     dev_login: bool = False
+
+    @field_validator("key_encryption_key")
+    @classmethod
+    def valid_encryption_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value():
+            return None
+        try:
+            size = len(base64.b64decode(value.get_secret_value(), validate=True))
+        except (binascii.Error, ValueError):
+            size = 0
+        if size != 32:
+            raise ValueError("TUTOR_KEY_ENCRYPTION_KEY must be 32 bytes, base64 encoded")
+        return value
+
+    @property
+    def key_encryption_bytes(self) -> bytes | None:
+        value = self.key_encryption_key
+        return base64.b64decode(value.get_secret_value()) if value else None
 
     @property
     def migration_url(self) -> str | None:

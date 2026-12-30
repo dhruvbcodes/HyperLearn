@@ -16,7 +16,7 @@ Live demo: https://hyperlearn-eight.vercel.app (sign in with GitHub)
 Obsidian folder ──tutor-sync──▶ FastAPI ──▶ Postgres + pgvector (Neon)
                                   │  ├─ LangGraph session workflow (resumable)
 Browser ─────────────────────────▶│  ├─ SQLite sandbox subprocess (grading)
-                                  │  ├─ Groq LLM (explanations, rubric grading, note questions)
+                                  │  ├─ LLM: Groq, or your own key (explanations, grading, note questions)
 MCP client ──────────────▶ /mcp ──┘  └─ read-only question catalog
 GitHub Actions ── Playwright importer ──▶ catalog
 ```
@@ -57,11 +57,27 @@ Only `.md` files are shared. Hidden folders, attachments, symlinks and files ove
 
 After a sync, pick a vault and a folder, or type a topic, and press **Make questions**. Each request makes a *deck* of up to 5 written questions, graded and scheduled like the built-in ones. You can practise a deck, add more to it or delete it.
 
-**The note text used (at most 12,000 characters per request) is sent to Groq** to write the questions. Grading a written answer also sends the question, its rubric and your answer.
+**The note text used (at most 12,000 characters per request) is sent to the AI provider in use** to write the questions: Groq by default, or your own (see below). Grading a written answer also sends the question, its rubric and your answer.
 
 The model is not trusted. Code keeps a question only if it quotes its source note word for word, has 2 to 5 criteria and at least one hint, repeats nothing already in the deck, and does not give the answer away. The quote and the reference answer are never returned to the browser. A question whose note has since changed is marked and asked last. Decks are private and never appear in the catalog or `/mcp`.
 
-Limits per account: 20 decks, 200 questions, 5 generations a minute. Explanations, written grading and generation share one daily AI allowance: 20 calls per user within 90 for everyone.
+Limits per account: 20 decks, 200 questions, 5 generations a minute. On the shared model, explanations, written grading and generation share one daily AI allowance: 20 calls per user within 90 for everyone.
+
+## Your own API key
+
+Under **AI model** you can save a key for Groq (`openai/gpt-oss-120b`), OpenAI (`gpt-6-luna`), Google Gemini (`gemini-3.5-flash-lite`) or Anthropic (`claude-haiku-5-5`). Then:
+
+- Explanations, written grading and question writing send their text (note excerpts, questions, rubrics and your answers) to that provider under your account. You pay the provider, and its data terms apply. Some free tiers use what you send to improve their products.
+- The shared daily allowance does not apply. The per-minute limits still do.
+- If the provider refuses the key, runs out of quota or is down, you are told, nothing is recorded and nothing is sent to the shared model instead. Remove the key to go back.
+
+The key is checked with a free model-list request, then stored encrypted (AES-256-GCM, bound to your account and the provider). Only its last four characters are ever shown. Saving or removing it needs a browser login, not an API token. Hosts and models are fixed in code; there is no custom URL.
+
+To enable this on a server (Postgres only), set `TUTOR_KEY_ENCRYPTION_KEY` to 32 random bytes in base64 and keep it secret and stable. Changing it makes saved keys unreadable, and their owners have to add them again.
+
+```sh
+python -c "import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"
+```
 
 ## Question catalog
 
@@ -94,4 +110,4 @@ Each answer was sent twice, and exactly one attempt was recorded per answer.
 
 ## Deploy
 
-The app runs as one Python function on Vercel (Hobby) with Neon Postgres from the Vercel Marketplace. Set `TUTOR_SECRET_KEY`, `TUTOR_PUBLIC_URL`, `TUTOR_ALLOWED_HOSTS`, `TUTOR_GITHUB_CLIENT_ID`, `TUTOR_GITHUB_CLIENT_SECRET` and `GROQ_API_KEY`. Then run `tutor-migrate` against `DATABASE_URL_UNPOOLED` and deploy.
+The app runs as one Python function on Vercel (Hobby) with Neon Postgres from the Vercel Marketplace. Set `TUTOR_SECRET_KEY`, `TUTOR_PUBLIC_URL`, `TUTOR_ALLOWED_HOSTS`, `TUTOR_GITHUB_CLIENT_ID`, `TUTOR_GITHUB_CLIENT_SECRET` and `GROQ_API_KEY`, plus `TUTOR_KEY_ENCRYPTION_KEY` to allow users their own keys. Then run `tutor-migrate` against `DATABASE_URL_UNPOOLED` and deploy.

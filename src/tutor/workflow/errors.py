@@ -85,6 +85,41 @@ class GradingUnavailable(TutorError):
     message = "Answer grading is unavailable right now. Nothing was recorded; try again later."
 
 
+class OwnKeyRefused(TutorError):
+    status_code = 422
+    message = "Your AI provider refused your key. Check it under AI model."
+
+
+class OwnKeyQuota(TutorError):
+    status_code = 429
+    message = "Your AI provider's quota or rate limit is reached. Try again later."
+
+
+class OwnKeyProviderDown(TutorError):
+    status_code = 502
+    message = "Your AI provider is unavailable. Nothing was recorded; try again later."
+
+
+class OwnKeyUnreadable(TutorError):
+    status_code = 409
+    message = "Your saved AI key can no longer be read. Add it again under AI model."
+
+
+class KeysUnavailable(TutorError):
+    status_code = 503
+    message = "Your own API key cannot be used on this server"
+
+
+class InvalidKeyRequest(TutorError):
+    status_code = 422
+    message = "Send a provider and an API key"
+
+
+# What a call on the user's own key can raise. Shown as it is, never replaced or retried
+# on the shared key.
+OWN_KEY_ERRORS = (OwnKeyRefused, OwnKeyQuota, OwnKeyProviderDown, OwnKeyUnreadable)
+
+
 def error_by_name(name: str, message: str) -> TutorError:
     """Rebuild an error that was stored in graph state."""
     known = {cls.__name__: cls for cls in TutorError.__subclasses__()}
