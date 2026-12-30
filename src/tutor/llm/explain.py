@@ -53,15 +53,26 @@ class LLM(Protocol):
 class GroqLLM:
     """Adapter over langchain-groq. Logs latency and token counts, never prompt text."""
 
-    def __init__(self, api_key: str, model: str, timeout_s: float) -> None:
+    def __init__(self, api_key: str, model: str, timeout_s: float, http_client: Any = None) -> None:
         from langchain_groq import ChatGroq  # heavy import, kept lazy
 
-        self._chat = ChatGroq(model=model, api_key=api_key, timeout=timeout_s, max_retries=1)
+        # Low effort: the free tier allows 8K tokens a minute, and reasoning tokens count.
+        effort = "low" if model.startswith("openai/gpt-oss") else None
+        self._chat = ChatGroq(
+            model=model,
+            api_key=api_key,
+            timeout=timeout_s,
+            max_retries=1,
+            reasoning_effort=effort,
+            http_async_client=http_client,
+        )
         self._chains: dict[type[BaseModel], Any] = {}
 
     def _chain(self, schema: type[BaseModel]) -> Any:
         if schema not in self._chains:
-            self._chains[schema] = self._chat.with_structured_output(schema, include_raw=True)
+            self._chains[schema] = self._chat.with_structured_output(
+                schema, method="json_schema", strict=True, include_raw=True
+            )
         return self._chains[schema]
 
     async def structured[T: BaseModel](self, system: str, user: str, schema: type[T]) -> T:

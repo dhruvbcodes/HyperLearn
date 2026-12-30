@@ -22,7 +22,8 @@ class Settings(BaseSettings):
     sessions_per_minute: int = Field(30, ge=1)
     sync_per_minute: int = Field(30, ge=1)
     # Shared across every user and instance: the free LLM tier is one pool.
-    llm_daily_calls: int = Field(500, ge=1)
+    # Groq allows 100 free calls a day per model; the gap leaves room for client retries.
+    llm_daily_calls: int = Field(90, ge=1)
     # Serverless instances each hold their own pool; keep this times the instance count modest.
     db_pool_max: int = Field(8, ge=1, le=32)
     # Required in the X-Demo-Key header to read the demo question page. Unset hides the page.
@@ -40,7 +41,7 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr | None = Field(
         None, validation_alias=AliasChoices("TUTOR_GROQ_API_KEY", "GROQ_API_KEY")
     )
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
     llm_timeout_s: float = Field(20.0, gt=0, le=60)
 
     # Question lookup through the MCP server. Without a URL the app reads its catalog directly.
