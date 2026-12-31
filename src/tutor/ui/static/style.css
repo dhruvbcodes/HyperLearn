@@ -71,7 +71,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
-html { -webkit-text-size-adjust: 100%; scroll-padding-top: 72px; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 72px; scrollbar-gutter: stable; }
 
 body {
   margin: 0;
@@ -136,6 +136,21 @@ code {
 #whoami:empty { display: none; }
 .icon-github { flex: none; }
 
+#sections { display: none; flex: 1; align-items: center; gap: 4px; min-width: 0; }
+body.signed-in #sections { display: flex; }
+/* Kept in place, unseen, while a returning learner is being checked. */
+body.auth-pending.returning #sections { display: flex; visibility: hidden; }
+#sections a {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 32px; padding: 0 12px; border-radius: var(--radius-pill);
+  color: var(--graphite); font-size: var(--step-ui); font-weight: 500; text-decoration: none;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+#sections a:hover { color: var(--ink); }
+#sections a[aria-current="page"] { color: var(--ink); background: var(--fill); }
+#sections .sections-end { margin-left: auto; }
+#auth { margin-left: auto; }
+
 /* ---------- Buttons ---------- */
 
 .btn {
@@ -199,7 +214,9 @@ code {
 .hero-sub { margin-top: 24px; max-width: 34em; font-size: var(--step-lead); line-height: 1.4; color: var(--graphite-deep); }
 .hero-cta { margin-top: 40px; }
 
-body.signed-in .hero, body.signed-in .landing { display: none; }
+body.signed-in .hero, body.signed-in .landing,
+body.off-home .hero, body.off-home .landing,
+body.auth-pending.returning .hero, body.auth-pending.returning .landing { display: none; }
 body.auth-pending .hero-inner, body.auth-pending .landing { visibility: hidden; }
 
 /* ---------- Landing features ---------- */
@@ -212,20 +229,37 @@ body.auth-pending .hero-inner, body.auth-pending .landing { visibility: hidden; 
 .feature h2 { font-size: var(--step-body); letter-spacing: -0.01em; }
 .feature p { margin-top: 8px; font-size: var(--step-ui); color: var(--graphite); }
 
-/* ---------- Signed in ---------- */
+/* ---------- Pages ---------- */
 
-.stack { display: flex; flex-direction: column; gap: 24px; padding-block: 40px 96px; }
-#app:not([hidden]) { display: contents; }
+.stack { display: flex; flex-direction: column; padding-block: 40px 96px; }
 body:not(.signed-in) .stack { padding-block: 0; }
+body.off-home:not(.signed-in):not(.auth-pending) .stack { padding-block: 40px 96px; }
+.stack > #page-status { margin-bottom: 16px; }
+body:not(.signed-in) .stack > #page-status { margin-block: 24px; }
 
-.toolbar { order: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.toolbar-end { margin-left: auto; }
-#session { order: 3; }
-.progress { order: 4; }
-.decks { order: 5; }
-.ai { order: 6; }
-.sync { order: 7; }
-.stack > #message { order: 2; }
+.view { display: flex; flex-direction: column; gap: 24px; }
+/* The same height with or without a button, so the title never moves between pages. */
+.view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: var(--control); }
+.view h1 { display: flex; align-items: center; min-height: var(--control); font-size: var(--step-title); }
+.view h1:focus, .view h1:focus-visible { outline: none; }
+.view > .status { margin-top: -8px; }
+
+::view-transition { pointer-events: none; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; }
+
+.hub-main { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; }
+.hub-main .section-lead { margin-top: -12px; }
+.hub { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 16px 0 0; padding: 0; }
+.hub-link {
+  display: flex; flex-direction: column; gap: 4px; height: 100%; min-height: 112px; padding: 20px;
+  background: var(--mist); border-radius: var(--radius-panel); color: var(--ink); text-decoration: none;
+  transition: background-color 150ms ease;
+}
+.hub-link:hover { background: var(--fill-strong); }
+.hub-name { font-weight: 600; letter-spacing: -0.01em; }
+.hub-status { color: var(--graphite-deep); font-size: var(--step-ui); }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .select-wrap { position: relative; display: inline-flex; max-width: 100%; }
 .select-wrap::after {
@@ -252,7 +286,7 @@ body:not(.signed-in) .stack { padding-block: 0; }
   padding: 32px;
   box-shadow: var(--shadow);
 }
-#session:not([hidden]) { animation: fade-in 200ms ease both; }
+#session.fresh { animation: fade-in 200ms ease both; }
 @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 .source { margin-bottom: 12px; font-size: var(--step-small); color: var(--graphite); overflow-wrap: anywhere; }
@@ -320,8 +354,6 @@ body:not(.signed-in) .stack { padding-block: 0; }
 .status.is-correct::before { background: var(--success); }
 .status.is-wrong::before, .status.is-error::before { background: var(--fail); }
 .status.is-error { color: var(--fail-text); }
-.stack > #message { padding-inline: 4px; }
-body:not(.signed-in) .stack > #message { margin-block: 24px; }
 
 .callout {
   display: flex; align-items: flex-start; gap: 12px;
@@ -354,10 +386,7 @@ body:not(.signed-in) .stack > #message { margin-block: 24px; }
 
 /* ---------- Progress ---------- */
 
-.progress { padding-top: 32px; border-top: 1px solid var(--hairline); margin-top: 8px; }
-.progress h2 { font-size: var(--step-lead); }
-.progress-lead { margin-top: 8px; color: var(--graphite); font-size: var(--step-ui); }
-.progress h3 { margin-top: 24px; font-size: var(--step-small); letter-spacing: 0; color: var(--graphite); }
+.progress h2 { margin-top: 24px; font-size: var(--step-small); letter-spacing: 0; color: var(--graphite); }
 .progress-rows { list-style: none; margin: 8px 0 0; padding: 0; }
 .progress-row {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
@@ -372,9 +401,10 @@ body:not(.signed-in) .stack > #message { margin-block: 24px; }
 
 /* ---------- Questions from notes ---------- */
 
-.decks, .ai { padding-top: 32px; border-top: 1px solid var(--hairline); margin-top: 8px; }
-.decks h2, .ai h2 { font-size: var(--step-lead); }
+.ai h2 { font-size: var(--step-lead); }
 .section-lead, .decks-empty { margin-top: 8px; color: var(--graphite); font-size: var(--step-ui); }
+/* Directly under a page title the gap already spaces the text. */
+.view > .section-lead, .decks > .decks-empty, .decks > .section-lead:first-child, .progress > .section-lead:first-child { margin-top: -8px; }
 .decks-empty { color: var(--ink); }
 
 .deck-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 20px; }
@@ -405,7 +435,7 @@ body:not(.signed-in) .stack > #message { margin-block: 24px; }
 
 /* ---------- Sync ---------- */
 
-.sync { padding-top: 32px; border-top: 1px solid var(--hairline); margin-top: 8px; }
+#ai:not([hidden]) ~ .sync { padding-top: 32px; border-top: 1px solid var(--hairline); margin-top: 8px; }
 .sync h2 { font-size: var(--step-lead); }
 .sync-lead { margin-top: 8px; color: var(--graphite); font-size: var(--step-ui); }
 .sync-actions { margin-top: 20px; }
@@ -460,7 +490,17 @@ body:not(.signed-in) .stack > #message { margin-block: 24px; }
   .stack { padding-block: 24px 64px; }
   .toolbar > * { flex: 1 1 100%; }
   .toolbar .select-wrap, .toolbar .select { width: 100%; }
-  .toolbar-end { margin-left: 0; }
+  .hub-main .btn { width: 100%; }
+  .hub { grid-template-columns: 1fr; gap: 12px; }
+  .hub-link { min-height: 0; padding: 16px 20px; }
+  /* The sections take a second row under the brand. */
+  html { scroll-padding-top: 112px; }
+  .topbar { height: auto; }
+  .topbar-inner { flex-wrap: wrap; row-gap: 0; }
+  .brand, #auth { height: 51px; }
+  #sections { order: 3; flex: 1 0 100%; gap: 2px; padding-bottom: 6px; }
+  #sections a { flex: 1; height: 44px; padding: 0 4px; }
+  #sections .sections-end { margin-left: 0; }
   .panel { padding: 20px; }
   .actions, .actions-group { flex-direction: column; align-items: stretch; }
   .actions .btn { width: 100%; }
@@ -474,8 +514,10 @@ body:not(.signed-in) .stack > #message { margin-block: 24px; }
   .deck-confirm { flex: 1 0 100%; padding-block: 8px; }
   .demo-main { padding-block: 32px 64px; }
 }
-@media (max-width: 480px) {
+@media (max-width: 860px) {
   #whoami { display: none; }
+}
+@media (max-width: 480px) {
   .hide-narrow { display: none; }
   #auth { gap: 6px; }
   #auth .btn { padding: 0 14px; }

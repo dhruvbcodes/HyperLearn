@@ -55,6 +55,8 @@ from tutor.workflow.sessions import SessionService
 
 UI_DIR = Path(__file__).resolve().parents[1] / "ui"
 SESSION_MAX_AGE_S = 7 * 24 * 3600
+# One shell for every page; router.js picks the view. Under /app/ because /progress is JSON.
+PAGES = ("/", "/app/practice", "/app/notes", "/app/progress", "/app/settings")
 
 
 def build_repository(settings: Settings) -> Repository:
@@ -204,10 +206,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     templates.env.globals.update(topic_label=topic_label, skill_label=skill_label)
     app.include_router(build_demo_router(settings.fixtures_dir, templates, settings.demo_key))
 
-    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     async def index(request: Request):
         await store.refresh_if_stale()
-        context = {"topics": store.current.skills_by_topic(), "dev_login": show_dev_login}
+        context = {
+            "topics": store.current.skills_by_topic(),
+            "dev_login": show_dev_login,
+            # Both only stop the landing page flashing before the script knows who this is.
+            "at_home": request.url.path == "/",
+            "returning": "user_id" in request.session,
+        }
         return templates.TemplateResponse(request, "index.html", context)
+
+    for path in PAGES:
+        app.add_api_route(path, index, response_class=HTMLResponse, include_in_schema=False)
 
     return app

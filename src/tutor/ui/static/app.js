@@ -30,23 +30,31 @@ function fillList(list, lines) {
 function say(text, kind = "", node = $("message")) {
   node.textContent = text;
   node.className = `status${kind ? ` is-${kind}` : ""}`;
-  if (text && node.scrollIntoView) {
+  // A message on a page that is not showing waits there, without moving this one.
+  if (text && node.getClientRects().length) {
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     node.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
   }
 }
 
-// The status line sits under the action bar while a session is open, elsewhere it stays in <main>.
-function placeMessage(inSession) {
-  const home = inSession ? $("session").querySelector(".results") : document.querySelector("main");
-  if ($("message").parentElement !== home) home.prepend($("message"));
+// What the home page sums up. null means not known, so no number is shown for it.
+const home = { progress: null, decks: null, synced: null };
+const updateHome = () => showHome({ ...home, session });
+
+function showSession(open) {
+  if (open && $("session").hidden) $("session").classList.add("fresh");
+  $("session").hidden = !open;
+  $("no-session").hidden = open;
 }
+
+$("session").addEventListener("animationend", (event) => {
+  if (event.target === $("session")) $("session").classList.remove("fresh");
+});
 
 function render(next) {
   session = next;
   localStorage.setItem(SESSION_KEY, next.id);
-  $("session").hidden = false;
-  placeMessage(true);
+  showSession(true);
   const source = next.question.source_note;
   $("source").hidden = !source;
   $("source-note").textContent = source ? `From your note: ${source}` : "";
@@ -63,6 +71,7 @@ function render(next) {
   $("next").hidden = !done;
   $("hint").disabled = done;
   showTables(next);
+  updateHome();
 }
 
 // Rubric feedback is one line per criterion; SQL feedback stays a single message.
@@ -159,7 +168,7 @@ async function sendEvent(type) {
   else showVerdict(result);
 }
 
-function showAuth(login) {
+function showAuth(login, path) {
   const loggedIn = login !== null;
   $("whoami").textContent = loggedIn ? login : "";
   $("logout").hidden = !loggedIn;
@@ -167,8 +176,8 @@ function showAuth(login) {
   if ($("dev-login")) $("dev-login").hidden = loggedIn;
   $("app").hidden = !loggedIn;
   document.body.classList.toggle("signed-in", loggedIn);
-  document.body.classList.remove("auth-pending");
-  if (!loggedIn) placeMessage(false);
+  document.body.classList.remove("auth-pending", "returning");
+  router.auth(loggedIn, path);
 }
 
 // Runs an action with the button busy. Errors go to `status`, next to what was pressed.
@@ -190,7 +199,7 @@ function bind(button, action, status) {
   button.addEventListener("click", () => busy(button, action, status));
 }
 
-const onClick = (id, action) => bind($(id), action);
+const onClick = (id, action, status) => bind($(id), action, status);
 
 // Start, Next question and Practise all open a session the same way, on a clean slate.
 async function startSession(skill) {
@@ -200,6 +209,7 @@ async function startSession(skill) {
   $("hint-text").textContent = "";
   $("explain-result").hidden = true;
   say("");
+  say("", "", $("start-status"));
   render(next);
 }
 
@@ -210,7 +220,17 @@ function focusEditor() {
   $("session").scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
 }
 
-onClick("start", () => startSession($("skill").value));
+// Practise from another page: open the question, then go to it. A failure stays where it was.
+async function practiseNow(skill) {
+  const from = location.pathname;
+  $("skill").value = skill;
+  await startSession(skill);
+  if (location.pathname !== from) return; // the learner has moved on
+  await router.go("/app/practice");
+  focusEditor();
+}
+
+onClick("start", () => startSession($("skill").value), $("start-status"));
 onClick("next", async () => {
   await startSession($("skill").value);
   focusEditor();
@@ -244,11 +264,9 @@ function progressRow(row) {
     textContent: "Practise",
   });
   practise.setAttribute("aria-label", `Practise ${row.label}`);
-  bind(practise, async () => {
-    $("skill").value = row.skill;
-    await startSession(row.skill);
-    focusEditor();
-  });
+  const failed = element("p", { className: "status" });
+  failed.setAttribute("role", "status");
+  bind(practise, () => practiseNow(row.skill), failed);
   const text = element(
     "div",
     {},
@@ -266,10 +284,12 @@ function progressRow(row) {
     const detail = `${row.independent} solved without hints, ${counted(row.attempts, "attempt")}`;
     text.append(element("p", { className: "progress-detail", textContent: detail }));
   }
+  text.append(failed);
   return element("li", { className: "progress-row" }, text, practise);
 }
 
-function showProgress({ skills, due_count: due }) {
+function showProgress(data) {
+  const { skills, due_count: due } = data;
   $("progress-lead").textContent = due
     ? `${due === 1 ? "1 skill is" : `${due} skills are`} due for review.`
     : "Nothing is due. Suggested picks a skill for you.";
@@ -280,11 +300,14 @@ function showProgress({ skills, due_count: due }) {
   }
   $("progress-list").replaceChildren(
     ...[...groups].flatMap(([topic, rows]) => [
-      element("h3", { textContent: topic }),
+      element("h2", { textContent: topic }),
       element("ul", { className: "progress-rows" }, ...rows.map(progressRow)),
     ]),
   );
   $("progress").hidden = false;
+  $("progress-wait").hidden = true;
+  home.progress = data;
+  updateHome();
 }
 
 // Progress is extra: if it cannot load, the rest of the page carries on.
@@ -297,6 +320,9 @@ async function refreshProgress() {
     if (request === progressRequest) showProgress(data);
   } catch {
     // keep whatever is already shown
+    if (request === progressRequest && $("progress").hidden) {
+      $("progress-wait").textContent = "Your progress could not be loaded. Reload to try again.";
+    }
   }
 }
 
@@ -335,8 +361,11 @@ async function loadVaults() {
   const request = deckRequest;
   const vaults = (await api("/vaults")).filter((vault) => vault.notes > 0);
   if (request !== deckRequest) return;
+  home.synced = vaults.length;
+  updateHome();
   $("decks-empty").hidden = vaults.length > 0;
   $("deck-form").hidden = vaults.length === 0;
+  $("decks-lead").hidden = vaults.length === 0;
   setOptions($("deck-vault"), vaults.map(({ name }) => option(name, name)));
   if (vaults.length) await loadFolders();
 }
@@ -361,15 +390,11 @@ function actionButton(label, style, name) {
   return button;
 }
 
-function deckActions(deck, row) {
+function deckActions(deck, row, failed) {
   const practise = actionButton("Practise", "btn-quiet", deck.label);
   const more = actionButton("Add more", "btn-quiet", deck.label);
   const remove = actionButton("Delete", "btn-danger", deck.label);
-  bind(practise, async () => {
-    $("skill").value = deck.id;
-    await startSession(deck.id);
-    focusEditor();
-  }, $("deck-status"));
+  bind(practise, () => practiseNow(deck.id), failed);
   bind(more, () => makeQuestions({ deck_id: deck.id }), $("deck-status"));
   remove.addEventListener("click", () => confirmDelete(deck, row));
   return element("div", { className: "deck-actions" }, practise, more, remove);
@@ -396,9 +421,9 @@ async function deleteDeck(deck) {
   if (session?.question.skill === deck.id) {
     session = null;
     localStorage.removeItem(SESSION_KEY);
-    $("session").hidden = true;
-    placeMessage(false);
+    showSession(false);
     say("");
+    updateHome();
   }
   await refreshDecks();
   refreshProgress();
@@ -416,8 +441,11 @@ function deckRow(deck) {
     const note = `${counted(deck.stale, "question")} based on notes that have since changed`;
     text.append(element("p", { className: "progress-detail", textContent: note }));
   }
+  const failed = element("p", { className: "status" });
+  failed.setAttribute("role", "status");
+  text.append(failed);
   const row = element("li", { className: "deck-row" }, text);
-  row.append(deckActions(deck, row));
+  row.append(deckActions(deck, row, failed));
   return row;
 }
 
@@ -426,11 +454,16 @@ async function refreshDecks() {
   let decks;
   try {
     decks = await api("/decks");
-  } catch {
-    return; // no database here, so there is nothing to offer
+  } catch (error) {
+    // Without a database there is nothing to offer; the server's reason says so.
+    if (request === deckRequest && $("decks").hidden) $("notes-wait").textContent = error.message;
+    return;
   }
   if (request !== deckRequest) return;
   $("decks").hidden = false;
+  $("notes-wait").hidden = true;
+  home.decks = decks;
+  updateHome();
   $("deck-list").replaceChildren(...decks.map(deckRow));
   showDeckOptions(decks);
   await loadVaults().catch((error) => tellDecks(error.message, "error"));
@@ -583,10 +616,12 @@ onClick("explain", async () => {
 function restoreSession() {
   const saved = localStorage.getItem(SESSION_KEY);
   if (!saved) return;
+  $("no-session").hidden = true; // one is on its way
   api(`/sessions/${encodeURIComponent(saved)}`)
     .then(render)
     .catch((error) => {
       if (error.status === 404) localStorage.removeItem(SESSION_KEY);
+      $("no-session").hidden = !$("session").hidden;
     });
 }
 
@@ -624,7 +659,7 @@ function tokenRow(token) {
       await api(`/tokens/${token.id}`, undefined, "DELETE");
       await loadTokens();
     } catch (error) {
-      say(error.message, "error");
+      say(error.message, "error", $("token-status"));
     }
   });
   row.append(revoke);
@@ -641,16 +676,17 @@ onClick("new-token", async () => {
   $("token-field").hidden = false;
   $("token-help").hidden = false;
   await loadTokens();
-});
+}, $("token-status"));
 
 $("copy-token").addEventListener("click", async () => {
   const button = $("copy-token");
+  say("", "", $("token-status"));
   try {
     await navigator.clipboard.writeText($("token-value").textContent);
     button.textContent = "Copied";
     setTimeout(() => { button.textContent = "Copy"; }, 1500);
   } catch {
-    say("Could not copy. Select the token and copy it by hand.", "error");
+    say("Could not copy. Select the token and copy it by hand.", "error", $("token-status"));
   }
 });
 
@@ -658,12 +694,22 @@ onClick("logout", async () => {
   await api("/auth/logout", {});
   localStorage.removeItem(SESSION_KEY);
   session = null;
-  $("session").hidden = true;
+  showSession(false);
+  say("");
+  say("", "", $("start-status"));
+  say("", "", $("token-status"));
+  $("token-list").replaceChildren();
+  Object.assign(home, { progress: null, decks: null, synced: null });
+  updateHome();
   tablesFor = null;
   $("tables-body").replaceChildren();
   progressRequest += 1; // drop any answer still on its way
   $("progress").hidden = true;
   $("progress-list").replaceChildren();
+  $("progress-wait").textContent = "Loading your progress.";
+  $("progress-wait").hidden = false;
+  $("notes-wait").textContent = "Loading your notes.";
+  $("notes-wait").hidden = false;
   deckRequest += 1;
   folderRequest += 1;
   $("decks").hidden = true;
@@ -685,13 +731,13 @@ onClick("logout", async () => {
   $("token-value").textContent = "";
   $("token-field").hidden = true;
   $("token-help").hidden = true;
-  showAuth(null);
-});
+  showAuth(null, "/");
+}, $("page-status"));
 if ($("dev-login")) {
   onClick("dev-login", async () => {
     await api("/auth/dev-login", {});
     await enter();
-  });
+  }, $("page-status"));
 }
 
 enter();

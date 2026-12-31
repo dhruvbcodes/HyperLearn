@@ -84,6 +84,7 @@
   panel.append(status, detail, bar, actions);
   head.after(panel);
 
+  const page = document.getElementById("view-practice");
   let worker = null;
   let engineReady = false;
   let job = null; // the attempt in progress; every step checks it is still the current one
@@ -235,6 +236,8 @@
   }
 
   async function listen(attempt) {
+    // The learner may have left during the download: never open the microphone unseen.
+    if (page.hidden) return finish();
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -246,6 +249,7 @@
     // Cancelled while the permission prompt was open.
     if (job !== attempt) return stream.getTracks().forEach((track) => track.stop());
     attempt.stream = stream;
+    if (page.hidden) return finish();
     try {
       await attempt.context.audioWorklet.addModule("/static/voice-capture.js");
     } catch {
@@ -257,6 +261,7 @@
     attempt.context.createMediaStreamSource(stream).connect(attempt.node);
     await attempt.context.resume();
     if (job !== attempt) return;
+    if (page.hidden) return finish();
     // The device was unplugged or access was withdrawn: keep what was heard.
     stream.getAudioTracks()[0].onended = () => write(attempt);
 
@@ -364,6 +369,11 @@
   observer.observe(document.getElementById("prompt"), { childList: true });
   observer.observe(document.getElementById("session"), { attributeFilter: ["hidden"] });
   observer.observe(document.getElementById("submit"), { attributeFilter: ["hidden"] });
+
+  // Leaving the page ends a recording; what was said is still written into the answer.
+  new MutationObserver(() => {
+    if (page.hidden && job && panel.dataset.state === "listening") write(job);
+  }).observe(page, { attributeFilter: ["hidden"] });
 
   function shutDown() {
     finish();

@@ -4,8 +4,9 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from tutor.api.app import create_app
+from tutor.api.app import PAGES, create_app
 from tutor.api.auth import hash_token
+from tutor.api.security import SECURITY_HEADERS
 from tutor.config import Settings
 
 
@@ -92,3 +93,24 @@ def test_session_flow_through_the_workflow(client):
     assert answer["correct"] is False
     assert answer["session"]["next_action"] == "done"
     assert client.get(f"/sessions/{session['id']}", headers=auth).json()["next_action"] == "done"
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_every_page_serves_the_app_with_security_headers(client, path):
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert {name: response.headers[name] for name in SECURITY_HEADERS} == SECURITY_HEADERS
+    assert 'id="view-practice"' in response.text
+    assert '<script src="/static/router.js" defer></script>' in response.text
+
+
+@pytest.mark.parametrize("path", ["/app", "/app/unknown", "/app/practice/extra"])
+def test_unknown_app_pages_are_not_found(client, path):
+    assert client.get(path).status_code == 404
+
+
+def test_progress_is_still_the_json_api(client):
+    response = client.get("/progress")
+    assert response.status_code == 401
+    assert response.headers["content-type"] == "application/json"

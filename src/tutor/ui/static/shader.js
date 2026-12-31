@@ -173,8 +173,10 @@
   let visible = true;
   let paused = false;
 
-  const animating = () =>
-    visible && !paused && !calm.matches && !document.hidden && !document.body.classList.contains("signed-in");
+  // Signed in, or on a page other than home, the hero is not laid out.
+  const gone = () => hero.clientHeight === 0;
+
+  const animating = () => visible && !paused && !calm.matches && !document.hidden && !gone();
 
   function tick(now) {
     frame = 0;
@@ -187,7 +189,7 @@
   function refresh() {
     cancelAnimationFrame(frame);
     frame = 0;
-    if (document.body.classList.contains("signed-in")) return;
+    if (gone()) return;
     resize();
     readColors();
     if (calm.matches) {
